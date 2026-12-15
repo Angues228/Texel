@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.1.1] - 2026-12-15
 - Compile with XeLaTeX or LuaLaTeX when the document needs it: a `% !TEX program = ...` line wins, otherwise packages such as `fontspec` or `xeCJK` in the root file or a local `.cls` / `.sty` select the engine. Templates that require XeLaTeX no longer print their font setup as body text.
 - Clicking **Compile PDF** while reviewing a revision keeps its typeset diff and side-by-side view, instead of hiding the diff while the proposed edits stay in the sidebar.
 
