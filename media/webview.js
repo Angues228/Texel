@@ -799,9 +799,8 @@
         renderToolbar();
         break;
       case 'pdfData':
+        // A pending revision keeps its diff; only clearRevision() drops it.
         state.originalBase64 = msg.originalBase64;
-        state.diffBase64 = null;
-        state.viewMode = 'original';
         renderToolbar();
         renderPdfPane();
         renderSidebar();
