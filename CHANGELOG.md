@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.1.2] - 2026-12-15
+- Adaptive PDF-first workspace layout: fit-to-width rendering by default with pane-resize refitting, viewport-lazy page rasterization, and scroll-position preservation across zoom, layout, and diff transitions.
+- Collapsible, responsive **AI & Notes** drawer that expands automatically on annotation or revision, docking at the bottom in narrow split panes and on the right in wide panes, with composer/review view switching.
+- Compact single-row toolbar (folding to icons on narrow panes), on-demand **Original** / **Typeset Diff** / **Side-by-Side** switcher (auto-choosing single-column diff in narrow panes), and bottom footer bar with live status, page counter, and `中文 / EN` toggle.
+
 ## [0.1.1] - 2026-12-15
 - Compile with XeLaTeX or LuaLaTeX when the document needs it: a `% !TEX program = ...` line wins, otherwise packages such as `fontspec` or `xeCJK` in the root file or a local `.cls` / `.sty` select the engine. Templates that require XeLaTeX no longer print their font setup as body text.
 - Clicking **Compile PDF** while reviewing a revision keeps its typeset diff and side-by-side view, instead of hiding the diff while the proposed edits stay in the sidebar.
