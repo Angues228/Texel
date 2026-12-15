@@ -6,6 +6,7 @@ import {
   type AiProvider,
   type AiProviderConfig,
   BUILTIN_SKILLS,
+  type LmRunner,
   type ProposedEdit,
   generateRevision,
   loadSkills,
@@ -68,7 +69,6 @@ class TexelWorkspacePanel {
   static currentPanel: TexelWorkspacePanel | undefined;
 
   private readonly disposables: vscode.Disposable[] = [];
-  private pdfPath: string;
   private tempWorkDir: string | null = null;
   private diffSeq = 0;
   private lastCompileLog = '';
@@ -84,11 +84,8 @@ class TexelWorkspacePanel {
     const existing = TexelWorkspacePanel.currentPanel;
     if (existing) {
       existing.rootTexPath = texPath;
-      existing.pdfPath = texPath.replace(/\.tex$/i, '.pdf');
       existing.panel.reveal(column);
-      existing.sendLocale();
-      existing.sendSkills();
-      void (compileFirst ? existing.compileAndSend() : existing.loadExistingOrCompile());
+      void existing.report(existing.load(compileFirst));
       return;
     }
 
@@ -122,11 +119,10 @@ class TexelWorkspacePanel {
     private rootTexPath: string,
     private readonly compileOnStart: boolean
   ) {
-    this.pdfPath = rootTexPath.replace(/\.tex$/i, '.pdf');
     this.panel.webview.html = this.getHtml();
     this.panel.onDidDispose(() => this.dispose(), null, this.disposables);
     this.panel.webview.onDidReceiveMessage(
-      (msg) => void this.handleMessage(msg),
+      (msg) => void this.report(this.handleMessage(msg)),
       null,
       this.disposables
     );
@@ -137,13 +133,31 @@ class TexelWorkspacePanel {
           if (next !== this.locale) {
             this.locale = next;
             this.sendLocale();
-            this.sendSkills();
           }
         }
       },
       null,
       this.disposables
     );
+  }
+
+  /** The PDF latexmk writes next to the root .tex file. */
+  private get pdfPath(): string {
+    return this.rootTexPath.replace(/\.tex$/i, '.pdf');
+  }
+
+  /** Shows any failure of `task` in the panel's error banner. */
+  private async report(task: Promise<void>): Promise<void> {
+    try {
+      await task;
+    } catch (err) {
+      this.post({ type: 'error', text: errorText(err) });
+    }
+  }
+
+  private async load(compileFirst: boolean): Promise<void> {
+    this.sendLocale();
+    await (compileFirst ? this.compileAndSend() : this.loadExistingOrCompile());
   }
 
   private async getConfig(): Promise<{ ai: AiProviderConfig; texBinPath: string }> {
@@ -179,25 +193,21 @@ class TexelWorkspacePanel {
   }
 
   /** latexmk runs project latexmkrc files, and AI revisions get written back into the project. */
-  private requireTrust(action: string): boolean {
-    if (vscode.workspace.isTrusted) {
-      return true;
+  private requireTrust(action: string): void {
+    if (!vscode.workspace.isTrusted) {
+      throw new Error(formatMessage(this.hostText().trustRequired, { action }));
     }
-    this.post({
-      type: 'error',
-      text: formatMessage(this.hostText().trustRequired, { action })
-    });
-    return false;
   }
 
+  /** Sends the UI strings, and the skills since their labels are localized too. */
   private sendLocale(): void {
     this.post({ type: 'locale', locale: this.locale, strings: WEBVIEW_STRINGS[this.locale] });
+    this.sendSkills();
   }
 
   private async setLanguage(locale: Locale): Promise<void> {
     this.locale = locale;
     this.sendLocale();
-    this.sendSkills();
     try {
       await vscode.workspace.getConfiguration('texel').update('language', locale, vscode.ConfigurationTarget.Global);
     } catch {
@@ -236,12 +246,7 @@ class TexelWorkspacePanel {
   }
 
   private sendPdf(pdfPath: string): void {
-    this.post({
-      type: 'pdfData',
-      originalBase64: fs.readFileSync(pdfPath).toString('base64'),
-      diffBase64: null,
-      mode: 'original'
-    });
+    this.post({ type: 'pdfData', originalBase64: fs.readFileSync(pdfPath).toString('base64') });
   }
 
   private async loadExistingOrCompile(): Promise<void> {
@@ -259,41 +264,30 @@ class TexelWorkspacePanel {
 
   private async compileAndSend(): Promise<void> {
     const t = this.hostText();
-    if (!this.requireTrust(t.actionCompile)) {
-      return;
-    }
+    this.requireTrust(t.actionCompile);
     const { texBinPath } = await this.getConfig();
     this.post({
       type: 'status',
       text: formatMessage(t.compilingTex, { file: path.basename(this.rootTexPath) }),
       busy: true
     });
-    try {
-      const { pdfPath, log } = await compileLatex(this.rootTexPath, texBinPath);
-      this.pdfPath = pdfPath;
-      this.lastCompileLog = log;
-      this.sendPdf(pdfPath);
-      this.post({ type: 'status', text: this.hostText().compiledReady, busy: false });
-    } catch (err) {
-      this.post({ type: 'error', text: errorText(err) });
-    }
+    const { pdfPath, log } = await compileLatex(this.rootTexPath, texBinPath);
+    this.lastCompileLog = log;
+    this.sendPdf(pdfPath);
+    this.post({ type: 'status', text: this.hostText().compiledReady, busy: false });
   }
 
   private async jumpToSource(page: number, x: number, y: number): Promise<void> {
     const { texBinPath } = await this.getConfig();
-    try {
-      const loc = await resolveBoxToSource(this.pdfPath, { page, x, y, width: 1, height: 1 }, texBinPath);
-      const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(loc.file));
-      const column =
-        vscode.window.visibleTextEditors.find((e) => e.document.uri.fsPath === doc.uri.fsPath)?.viewColumn ??
-        vscode.ViewColumn.One;
-      const editor = await vscode.window.showTextDocument(doc, column);
-      const pos = new vscode.Position(Math.max(0, loc.startLine - 1), 0);
-      editor.selection = new vscode.Selection(pos, pos);
-      editor.revealRange(new vscode.Range(pos, pos), vscode.TextEditorRevealType.InCenter);
-    } catch (err) {
-      this.post({ type: 'error', text: errorText(err) });
-    }
+    const loc = await resolveBoxToSource(this.pdfPath, { page, x, y, width: 1, height: 1 }, texBinPath);
+    const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(loc.file));
+    const column =
+      vscode.window.visibleTextEditors.find((e) => e.document.uri.fsPath === doc.uri.fsPath)?.viewColumn ??
+      vscode.ViewColumn.One;
+    const editor = await vscode.window.showTextDocument(doc, column);
+    const pos = new vscode.Position(Math.max(0, loc.startLine - 1), 0);
+    editor.selection = new vscode.Selection(pos, pos);
+    editor.revealRange(new vscode.Range(pos, pos), vscode.TextEditorRevealType.InCenter);
   }
 
   private async resolveAnnotation(box: PdfBox): Promise<void> {
@@ -379,95 +373,75 @@ class TexelWorkspacePanel {
     return warnings.length ? `\nLaTeX warnings from the last compile:\n${warnings.join('\n')}` : '';
   }
 
-  private async runRevision(msg: Extract<WebviewMessage, { type: 'runRevision' }>): Promise<void> {
-    const t = this.hostText();
-    if (!this.requireTrust(t.actionAi)) {
-      return;
-    }
+  /** Asks the configured model for edits, then previews their typeset diff. */
+  private async reviseWithAi(
+    status: string,
+    color: string,
+    generate: (ai: AiProviderConfig, vscodeLm: LmRunner) => Promise<ProposedEdit[]>
+  ): Promise<void> {
+    this.requireTrust(this.hostText().actionAi);
     const { ai } = await this.getConfig();
-    this.post({ type: 'status', text: t.generatingRevision, busy: true });
-    try {
-      const skill = msg.skill ? this.skills().find((s) => s.id === msg.skill) : undefined;
-      const instruction = msg.instruction + (skill?.id === 'build-warnings' ? this.latexWarnings() : '');
-      const edits = await generateRevision(
-        { annotations: msg.annotations, instruction, skill, providerConfig: ai },
-        (prompt) => this.runVscodeLm(prompt, ai.model)
-      );
-      await this.previewEdits(edits, msg.color);
-    } catch (err) {
-      this.post({ type: 'error', text: errorText(err) });
-    }
+    this.post({ type: 'status', text: status, busy: true });
+    const edits = await generate(ai, (prompt) => this.runVscodeLm(prompt, ai.model));
+    await this.previewEdits(edits, color);
+  }
+
+  private async runRevision(msg: Extract<WebviewMessage, { type: 'runRevision' }>): Promise<void> {
+    const skill = msg.skill ? this.skills().find((s) => s.id === msg.skill) : undefined;
+    const instruction = msg.instruction + (skill?.id === 'build-warnings' ? this.latexWarnings() : '');
+    await this.reviseWithAi(this.hostText().generatingRevision, msg.color, (providerConfig, vscodeLm) =>
+      generateRevision({ annotations: msg.annotations, instruction, skill, providerConfig }, vscodeLm)
+    );
   }
 
   private async reviseRound(msg: Extract<WebviewMessage, { type: 'reviseRound' }>): Promise<void> {
-    const t = this.hostText();
-    if (!this.requireTrust(t.actionAi)) {
-      return;
-    }
-    const { ai } = await this.getConfig();
-    this.post({ type: 'status', text: t.revisingFeedback, busy: true });
-    try {
-      const revised = await reviseWithFeedback(
-        { items: msg.items, instruction: msg.instruction, providerConfig: ai },
-        (prompt) => this.runVscodeLm(prompt, ai.model)
-      );
-      await this.previewEdits([...msg.kept, ...revised], msg.color);
-    } catch (err) {
-      this.post({ type: 'error', text: errorText(err) });
-    }
+    await this.reviseWithAi(this.hostText().revisingFeedback, msg.color, async (providerConfig, vscodeLm) => [
+      ...msg.kept,
+      ...(await reviseWithFeedback({ items: msg.items, instruction: msg.instruction, providerConfig }, vscodeLm))
+    ]);
   }
 
   private async openTexDiff(edit: ProposedEdit): Promise<void> {
-    try {
-      const proposedContent = applyEdits(currentText(edit.file), [edit]);
-      const virtualUri = vscode.Uri.parse(`texel-diff:/${path.basename(edit.file)}?seq=${++this.diffSeq}`);
-      this.diffProvider.setContent(virtualUri, proposedContent);
-      await vscode.commands.executeCommand(
-        'vscode.diff',
-        vscode.Uri.file(edit.file),
-        virtualUri,
-        formatMessage(this.hostText().sourceDiffTitle, {
-          file: path.basename(edit.file),
-          start: edit.startLine,
-          end: edit.endLine
-        })
-      );
-    } catch (err) {
-      this.post({ type: 'error', text: errorText(err) });
-    }
+    const proposedContent = applyEdits(currentText(edit.file), [edit]);
+    const virtualUri = vscode.Uri.parse(`texel-diff:/${path.basename(edit.file)}?seq=${++this.diffSeq}`);
+    this.diffProvider.setContent(virtualUri, proposedContent);
+    await vscode.commands.executeCommand(
+      'vscode.diff',
+      vscode.Uri.file(edit.file),
+      virtualUri,
+      formatMessage(this.hostText().sourceDiffTitle, {
+        file: path.basename(edit.file),
+        start: edit.startLine,
+        end: edit.endLine
+      })
+    );
   }
 
   private async acceptEdits(edits: ProposedEdit[], annotationIds: string[]): Promise<void> {
     this.post({ type: 'status', text: this.hostText().applyingEdits, busy: true });
-    try {
-      const wsEdit = new vscode.WorkspaceEdit();
-      const docs: vscode.TextDocument[] = [];
-      // Relocate against the live buffer; throws before touching anything if a region moved away.
-      for (const [file, fileEdits] of groupByFile(edits)) {
-        const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(file));
-        const updated = applyEdits(doc.getText(), fileEdits);
-        const fullRange = new vscode.Range(doc.positionAt(0), doc.positionAt(doc.getText().length));
-        wsEdit.replace(doc.uri, fullRange, updated);
-        docs.push(doc);
-      }
-      if (!(await vscode.workspace.applyEdit(wsEdit))) {
-        throw new Error(this.hostText().editRejected);
-      }
-      await Promise.all(docs.map((d) => d.save()));
-      this.cleanupTempWorkDir();
-      this.post({ type: 'clearedRevision', removeAnnotationIds: annotationIds });
-      await this.compileAndSend();
-    } catch (err) {
-      this.post({ type: 'error', text: errorText(err) });
+    const wsEdit = new vscode.WorkspaceEdit();
+    const docs: vscode.TextDocument[] = [];
+    // Relocate against the live buffer; throws before touching anything if a region moved away.
+    for (const [file, fileEdits] of groupByFile(edits)) {
+      const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(file));
+      const updated = applyEdits(doc.getText(), fileEdits);
+      const fullRange = new vscode.Range(doc.positionAt(0), doc.positionAt(doc.getText().length));
+      wsEdit.replace(doc.uri, fullRange, updated);
+      docs.push(doc);
     }
+    if (!(await vscode.workspace.applyEdit(wsEdit))) {
+      throw new Error(this.hostText().editRejected);
+    }
+    await Promise.all(docs.map((d) => d.save()));
+    this.cleanupTempWorkDir();
+    this.post({ type: 'clearedRevision', removeAnnotationIds: annotationIds });
+    await this.compileAndSend();
   }
 
   private async handleMessage(msg: WebviewMessage): Promise<void> {
     switch (msg.type) {
       case 'ready':
-        this.sendLocale();
-        this.sendSkills();
-        await (this.compileOnStart ? this.compileAndSend() : this.loadExistingOrCompile());
+        await this.load(this.compileOnStart);
         break;
       case 'compile':
         this.sendSkills();
@@ -510,7 +484,8 @@ class TexelWorkspacePanel {
     const cssUri = asset('media', 'webview.css');
     const jsUri = asset('media', 'webview.js');
     const nonce = randomBytes(16).toString('base64');
-    const s = WEBVIEW_STRINGS[this.locale];
+    // Escaped so a string containing "</script>" cannot end the JSON block early.
+    const strings = JSON.stringify(WEBVIEW_STRINGS[this.locale]).replace(/</g, '\\u003c');
 
     const csp = [
       `default-src 'none'`,
@@ -532,18 +507,18 @@ class TexelWorkspacePanel {
   <div class="app">
     <div class="toolbar">
       <div class="toolbar-group">
-        <button id="btn-compile" class="primary" type="button">${s.compileBtn}</button>
+        <button id="btn-compile" class="primary" type="button" data-i18n="compileBtn"></button>
       </div>
       <div class="divider"></div>
-      <div id="tool-group" class="toolbar-group" title="${s.selectionToolTitle}">
-        <button id="tool-box" type="button" title="${s.toolBoxTitle}">${s.toolBox}</button>
-        <button id="tool-text" type="button" title="${s.toolTextTitle}">${s.toolText}</button>
+      <div class="toolbar-group" data-i18n-title="selectionToolTitle">
+        <button id="tool-box" type="button" data-i18n="toolBox" data-i18n-title="toolBoxTitle"></button>
+        <button id="tool-text" type="button" data-i18n="toolText" data-i18n-title="toolTextTitle"></button>
       </div>
       <div class="divider"></div>
       <div class="toolbar-group">
-        <button id="mode-original" type="button">${s.modeOriginal}</button>
-        <button id="mode-diff" type="button">${s.modeDiff}</button>
-        <button id="mode-side" type="button">${s.modeSide}</button>
+        <button id="mode-original" type="button" data-i18n="modeOriginal"></button>
+        <button id="mode-diff" type="button" data-i18n="modeDiff"></button>
+        <button id="mode-side" type="button" data-i18n="modeSide"></button>
       </div>
       <div class="divider"></div>
       <div class="toolbar-group">
@@ -552,17 +527,17 @@ class TexelWorkspacePanel {
         <button id="zoom-in" type="button">+</button>
       </div>
       <div class="divider"></div>
-      <div id="color-group" class="toolbar-group" title="${s.colorGroupTitle}">
-        <button class="color-dot color-red" data-color="red" type="button" title="${s.colorRed}"></button>
-        <button class="color-dot color-blue active" data-color="blue" type="button" title="${s.colorBlue}"></button>
-        <button class="color-dot color-green" data-color="green" type="button" title="${s.colorGreen}"></button>
-        <button class="color-dot color-amber" data-color="amber" type="button" title="${s.colorAmber}"></button>
+      <div class="toolbar-group" data-i18n-title="colorGroupTitle">
+        <button class="color-dot color-red" data-color="red" type="button" data-i18n-title="colorRed"></button>
+        <button class="color-dot color-blue" data-color="blue" type="button" data-i18n-title="colorBlue"></button>
+        <button class="color-dot color-green" data-color="green" type="button" data-i18n-title="colorGreen"></button>
+        <button class="color-dot color-amber" data-color="amber" type="button" data-i18n-title="colorAmber"></button>
       </div>
       <div class="divider"></div>
       <div class="toolbar-group">
-        <button id="btn-lang" type="button" title="${s.langToggleTitle}">${s.langToggleLabel}</button>
+        <button id="btn-lang" type="button" data-i18n="langToggleLabel" data-i18n-title="langToggleTitle"></button>
       </div>
-      <span id="status-pill" class="status-pill">${s.statusReadyShort}</span>
+      <span id="status-pill" class="status-pill"></span>
     </div>
 
     <div class="workspace">
@@ -572,12 +547,12 @@ class TexelWorkspacePanel {
 
       <aside class="sidebar">
         <div class="sidebar-section">
-          <div id="ai-section-title" class="sidebar-title">${s.aiSectionTitle}</div>
-          <textarea id="instruction-input" rows="3" placeholder="${s.instructionPlaceholder}"></textarea>
+          <div class="sidebar-title" data-i18n="aiSectionTitle"></div>
+          <textarea id="instruction-input" rows="3" data-i18n-placeholder="instructionPlaceholder"></textarea>
           <div id="skill-row" class="skill-row"></div>
           <div class="action-row">
-            <button id="btn-run-ai" class="primary" type="button" style="flex:1">${s.runAiBtn}</button>
-            <button id="btn-clear-boxes" type="button">${s.clearBtn}</button>
+            <button id="btn-run-ai" class="primary" type="button" style="flex:1" data-i18n="runAiBtn"></button>
+            <button id="btn-clear-boxes" type="button" data-i18n="clearBtn"></button>
           </div>
           <div id="error-slot" style="margin-top:8px;"></div>
         </div>
@@ -585,14 +560,15 @@ class TexelWorkspacePanel {
         <div id="review-section" class="sidebar-section review-section" style="display:none;"></div>
 
         <div class="sidebar-section" style="border-bottom:none; padding-bottom:4px;">
-          <div id="annotations-title" class="sidebar-title" style="margin-bottom:0;">${s.annotationsTitle}</div>
+          <div class="sidebar-title" style="margin-bottom:0;" data-i18n="annotationsTitle"></div>
         </div>
         <div id="annotation-list" class="sidebar-scroll"></div>
       </aside>
     </div>
   </div>
-  <button id="mark-btn" class="primary mark-btn" type="button" style="display:none;">${s.markSelectionBtn}</button>
+  <button id="mark-btn" class="primary mark-btn" type="button" style="display:none;" data-i18n="markSelectionBtn"></button>
 
+  <script id="texel-strings" type="application/json">${strings}</script>
   <script nonce="${nonce}" src="${pdfJsUri}"></script>
   <!-- Preload pdf.js worker on the page so VS Code webviews skip failing cross-origin Worker setup. -->
   <script nonce="${nonce}" src="${pdfWorkerUri}"></script>

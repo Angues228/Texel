@@ -101,6 +101,14 @@ const RESPONSE_FORMAT = [
   '[{"regionIndex": 1, "proposedSnippet": "<replacement latex code>", "explanation": "<one concise sentence explaining the edit>"}]'
 ].join('\n');
 
+/** The source region an edit was proposed for. */
+const editSource = (edit: ProposedEdit): SourceLocation => ({
+  file: edit.file,
+  startLine: edit.startLine,
+  endLine: edit.endLine,
+  snippet: edit.originalSnippet
+});
+
 function regionBlock(index: number, source: SourceLocation, extra: string[]): string {
   return [
     `[Region ${index}]`,
@@ -148,18 +156,14 @@ export function buildFeedbackPrompt(
 ): string {
   const regionsText = items
     .map(({ edit, comment }, idx) =>
-      regionBlock(
-        idx + 1,
-        { file: edit.file, startLine: edit.startLine, endLine: edit.endLine, snippet: edit.originalSnippet },
-        [
-          'Your previous proposal (rejected or needs changes):',
-          '```latex',
-          edit.proposedSnippet,
-          '```',
-          `Author feedback: ${comment}`,
-          'Original LaTeX to revise:'
-        ]
-      )
+      regionBlock(idx + 1, editSource(edit), [
+        'Your previous proposal (rejected or needs changes):',
+        '```latex',
+        edit.proposedSnippet,
+        '```',
+        `Author feedback: ${comment}`,
+        'Original LaTeX to revise:'
+      ])
     )
     .join('\n\n');
 
@@ -348,13 +352,5 @@ export async function reviseWithFeedback(
   }
   const prompt = buildFeedbackPrompt(request.items, request.instruction);
   const raw = await callModel(prompt, request.providerConfig, vscodeLmRunner);
-  return parseAiResponse(
-    raw,
-    request.items.map(({ edit }) => ({
-      file: edit.file,
-      startLine: edit.startLine,
-      endLine: edit.endLine,
-      snippet: edit.originalSnippet
-    }))
-  );
+  return parseAiResponse(raw, request.items.map(({ edit }) => editSource(edit)));
 }

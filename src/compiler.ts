@@ -3,9 +3,19 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { promisify } from 'util';
-import { getEnvWithTexPath } from './synctex';
 
 const execFileAsync = promisify(execFile);
+
+export function getEnvWithTexPath(texBinPath?: string): NodeJS.ProcessEnv {
+  const env = { ...process.env };
+  const parts = (env.PATH || '').split(path.delimiter).filter(Boolean);
+  const dir = texBinPath?.trim();
+  if (dir && !parts.includes(dir) && fs.existsSync(dir)) {
+    parts.unshift(dir);
+  }
+  env.PATH = parts.join(path.delimiter);
+  return env;
+}
 
 export async function compileLatex(
   texPath: string,

@@ -2,6 +2,7 @@ import { execFile } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import { promisify } from 'util';
+import { getEnvWithTexPath } from './compiler';
 
 const execFileAsync = promisify(execFile);
 
@@ -33,17 +34,6 @@ export interface SourceLocation {
 export interface SynctexHit {
   file: string;
   line: number;
-}
-
-export function getEnvWithTexPath(texBinPath?: string): NodeJS.ProcessEnv {
-  const env = { ...process.env };
-  const parts = (env.PATH || '').split(path.delimiter).filter(Boolean);
-  const dir = texBinPath?.trim();
-  if (dir && !parts.includes(dir) && fs.existsSync(dir)) {
-    parts.unshift(dir);
-  }
-  env.PATH = parts.join(path.delimiter);
-  return env;
 }
 
 export function parseSynctexOutput(stdout: string, baseDir: string): SynctexHit[] {
@@ -347,8 +337,9 @@ export async function resolveBoxToSource(
 
   const w = Math.max(0, box.width);
   const h = Math.max(0, box.height);
+  const isPoint = w <= 4 && h <= 4;
   const points: Array<[number, number]> =
-    w <= 4 && h <= 4
+    isPoint
       ? [[box.x, box.y]]
       : [
           [box.x + Math.min(4, w * 0.2), box.y + Math.min(4, h * 0.2)],
@@ -368,7 +359,7 @@ export async function resolveBoxToSource(
   const content = fs.readFileSync(targetFile, 'utf8');
   const lines = content.split(/\r?\n/);
   const { startLine, endLine } =
-    w <= 4 && h <= 4
+    isPoint
       ? { startLine: minLine, endLine: minLine }
       : expandToLogicalBlock(lines, minLine, maxLine);
 

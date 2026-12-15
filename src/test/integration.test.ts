@@ -5,8 +5,8 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { applyEdits, buildTypesetDiff, compileLatex } from '../compiler';
-import { getEnvWithTexPath, resolveBoxToSource } from '../synctex';
+import { applyEdits, buildTypesetDiff, compileLatex, getEnvWithTexPath } from '../compiler';
+import { resolveBoxToSource } from '../synctex';
 
 const ROOT = path.resolve(__dirname, '../..');
 // Same default the extension uses, read from package.json so it is defined only there.

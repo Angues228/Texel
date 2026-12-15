@@ -25,7 +25,7 @@ export type WebviewMessage =
 export type ExtensionMessage =
   | { type: 'locale'; locale: Locale; strings: WebviewStrings }
   | { type: 'skills'; skills: Array<{ id: string; label: string }> }
-  | { type: 'pdfData'; originalBase64: string; diffBase64: null; mode: 'original' }
+  | { type: 'pdfData'; originalBase64: string }
   | { type: 'annotationResolved'; boxId?: string; file: string; startLine: number; endLine: number; snippet: string }
   | { type: 'annotationError'; boxId?: string; error: string }
   | { type: 'revisionReady'; groupColor: string; edits: ProposedEdit[]; diffBase64: string; usedDiffFallback: boolean }

@@ -6,16 +6,9 @@
   /** @param {WebviewMessage} msg */
   const send = (msg) => vscode.postMessage(msg);
 
-  const COLOR_HEX = {
-    red: '#ef4444',
-    blue: '#3b82f6',
-    green: '#22c55e',
-    amber: '#f59e0b'
-  };
-
   const state = {
     locale: document.documentElement.lang === 'zh-CN' ? 'zh-CN' : 'en',
-    i18n: null,
+    i18n: JSON.parse(document.getElementById('texel-strings').textContent),
     originalBase64: null,
     diffBase64: null,
     viewMode: 'original', // 'original' | 'diff' | 'side-by-side'
@@ -34,7 +27,6 @@
 
   const els = {
     btnCompile: document.getElementById('btn-compile'),
-    toolGroup: document.getElementById('tool-group'),
     toolBox: document.getElementById('tool-box'),
     toolText: document.getElementById('tool-text'),
     modeOriginal: document.getElementById('mode-original'),
@@ -43,12 +35,9 @@
     zoomOut: document.getElementById('zoom-out'),
     zoomIn: document.getElementById('zoom-in'),
     zoomLabel: document.getElementById('zoom-label'),
-    colorGroup: document.getElementById('color-group'),
     btnLang: document.getElementById('btn-lang'),
     statusPill: document.getElementById('status-pill'),
     pdfColumns: document.getElementById('pdf-columns'),
-    aiSectionTitle: document.getElementById('ai-section-title'),
-    annotationsTitle: document.getElementById('annotations-title'),
     annotationList: document.getElementById('annotation-list'),
     reviewSection: document.getElementById('review-section'),
     instructionInput: document.getElementById('instruction-input'),
@@ -58,10 +47,9 @@
     errorSlot: document.getElementById('error-slot'),
     markBtn: document.getElementById('mark-btn')
   };
-  state.statusText = els.statusPill.textContent || '';
 
   function t(key, params) {
-    const raw = (state.i18n && state.i18n[key]) || '';
+    const raw = state.i18n[key] || '';
     if (!params) {
       return raw;
     }
@@ -81,34 +69,14 @@
     return t('colCompiledPdf');
   }
 
+  // Static labels name their string key in data-i18n, data-i18n-title, or data-i18n-placeholder.
   function applyLocale() {
-    if (!state.i18n) {
-      return;
-    }
     document.documentElement.lang = state.locale;
-    els.btnCompile.textContent = t('compileBtn');
-    els.toolGroup.title = t('selectionToolTitle');
-    els.toolBox.textContent = t('toolBox');
-    els.toolBox.title = t('toolBoxTitle');
-    els.toolText.textContent = t('toolText');
-    els.toolText.title = t('toolTextTitle');
-    els.modeOriginal.textContent = t('modeOriginal');
-    els.modeDiff.textContent = t('modeDiff');
-    els.modeSideBySide.textContent = t('modeSide');
-    els.colorGroup.title = t('colorGroupTitle');
-    const colorKeys = { red: 'colorRed', blue: 'colorBlue', green: 'colorGreen', amber: 'colorAmber' };
-    document.querySelectorAll('.color-dot').forEach((btn) => {
-      const k = colorKeys[btn.dataset.color];
-      if (k) btn.title = t(k);
-    });
-    els.btnLang.textContent = t('langToggleLabel');
-    els.btnLang.title = t('langToggleTitle');
-    els.aiSectionTitle.textContent = t('aiSectionTitle');
-    els.instructionInput.placeholder = t('instructionPlaceholder');
-    els.btnRunAi.textContent = t('runAiBtn');
-    els.btnClearBoxes.textContent = t('clearBtn');
-    els.annotationsTitle.textContent = t('annotationsTitle');
-    els.markBtn.textContent = t('markSelectionBtn');
+    document.querySelectorAll('[data-i18n]').forEach((el) => (el.textContent = t(el.dataset.i18n)));
+    document.querySelectorAll('[data-i18n-title]').forEach((el) => (el.title = t(el.dataset.i18nTitle)));
+    document
+      .querySelectorAll('[data-i18n-placeholder]')
+      .forEach((el) => (el.placeholder = t(el.dataset.i18nPlaceholder)));
     if (state.statusIsDefault) {
       state.statusText = t('statusReady');
     }
@@ -235,7 +203,6 @@
         if (i === 0) {
           const badge = document.createElement('span');
           badge.className = 'box-badge';
-          badge.style.background = COLOR_HEX[ann.box.color] || COLOR_HEX.blue;
           badge.textContent = ann.source ? `#${index + 1} L${ann.source.startLine}-${ann.source.endLine}` : `#${index + 1}`;
           el.appendChild(badge);
         }
@@ -530,9 +497,6 @@
   }
 
   function renderAnnotations() {
-    if (!state.i18n) {
-      return;
-    }
     if (state.annotations.length === 0) {
       els.annotationList.innerHTML = `<div class="empty-hint">${t('emptyAnnotationsHint')}</div>`;
       return;
@@ -551,7 +515,7 @@
       header.className = 'card-header';
       header.innerHTML = `
         <span class="tag">
-          <span class="tag-swatch" style="background:${COLOR_HEX[ann.box.color] || COLOR_HEX.blue}"></span>
+          <span class="tag-swatch color-${ann.box.color}"></span>
           #${index + 1} · p.${ann.box.page} · ${escapeHtml(locLabel)}
         </span>
         <button type="button">${escapeHtml(t('removeBtn'))}</button>
@@ -836,8 +800,8 @@
         break;
       case 'pdfData':
         state.originalBase64 = msg.originalBase64;
-        if (msg.diffBase64 !== undefined) state.diffBase64 = msg.diffBase64;
-        if (msg.mode) state.viewMode = msg.mode;
+        state.diffBase64 = null;
+        state.viewMode = 'original';
         renderToolbar();
         renderPdfPane();
         renderSidebar();
@@ -892,7 +856,6 @@
     }
   });
 
-  renderToolbar();
-  renderSidebar();
+  applyLocale();
   send({ type: 'ready' });
 })();

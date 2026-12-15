@@ -11,7 +11,7 @@ import {
   loadSkills,
   parseAiResponse
 } from '../ai';
-import { applyEdits, applySnippetReplacement, relocateSnippet } from '../compiler';
+import { applyEdits, applySnippetReplacement, getEnvWithTexPath, relocateSnippet } from '../compiler';
 import {
   BUILTIN_SKILL_LABELS_ZH,
   HOST_STRINGS,
@@ -21,7 +21,6 @@ import {
 } from '../i18n';
 import {
   expandToLogicalBlock,
-  getEnvWithTexPath,
   isEnvBalanced,
   parseSynctexOutput,
   settleByText,

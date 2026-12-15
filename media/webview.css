@@ -98,10 +98,17 @@ button:disabled {
   transform: scale(1.1);
 }
 
-.color-red { background: #ef4444; }
-.color-blue { background: #3b82f6; }
-.color-green { background: #22c55e; }
-.color-amber { background: #f59e0b; }
+/* The one place the annotation colors are defined; children such as .box-badge inherit --mark. */
+.color-red { --mark: #ef4444; }
+.color-blue { --mark: #3b82f6; }
+.color-green { --mark: #22c55e; }
+.color-amber { --mark: #f59e0b; }
+
+.color-dot,
+.tag-swatch,
+.box-badge {
+  background: var(--mark);
+}
 
 .status-pill {
   margin-left: auto;
@@ -169,16 +176,12 @@ button:disabled {
 
 .box-rect {
   position: absolute;
-  border: 2px solid;
+  border: 2px solid var(--mark);
   border-radius: 2px;
+  background: color-mix(in srgb, var(--mark) 14%, transparent);
   pointer-events: auto;
   cursor: pointer;
 }
-
-.box-rect.color-red { border-color: #ef4444; background: rgba(239, 68, 68, 0.14); }
-.box-rect.color-blue { border-color: #3b82f6; background: rgba(59, 130, 246, 0.14); }
-.box-rect.color-green { border-color: #22c55e; background: rgba(34, 197, 94, 0.14); }
-.box-rect.color-amber { border-color: #f59e0b; background: rgba(245, 158, 11, 0.14); }
 
 .box-badge {
   position: absolute;
