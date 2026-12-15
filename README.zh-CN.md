@@ -10,7 +10,7 @@
 </p>
 
 > **适用平台**：macOS / Windows / Linux（VS Code `1.90.0+`）  
-> **界面语言**：简体中文 / English 双语界面（默认跟随 VS Code 语言，工具栏支持一键 `中文 / EN` 实时切换）  
+> **界面语言**：简体中文 / English 双语界面（默认跟随 VS Code 语言，在 PDF 工作区底部点击 `中文 / EN` 即可切换）<br>
 > **前置环境**：本地 TeX 发行版（提供 `latexmk`、`synctex`、`latexdiff`）  
 > **核心体验**：在编译好的 PDF 页面上直接框选或划词 → SyncTeX 自动精准定位源码 → AI 按指令或技能改写 → `latexdiff` 生成排版级红删蓝增对比 → 逐条审阅安全写回 `.tex`。  
 > **AI 后端**：零厂商锁定，原生支持 VS Code 内置模型（`vscode-lm`）、任意 OpenAI 兼容 API（OpenAI / Gemini / DeepSeek / 本地 Ollama 等）及本地 CLI 工具。  
@@ -92,8 +92,8 @@ PDF 上框选/划词标注 ──▶ SyncTeX 自动定位源码块 ──▶ AI 
 
 1. 在 VS Code 中打开任意 `.tex` 文件。
 2. 点击编辑器右上角标题栏的 <img src="./media/icon.png" alt="Texel" width="18" height="18" align="absmiddle" /> **Texel 图标**，或按 `Cmd+Shift+P` / `Ctrl+Shift+P` 运行 **`Texel: 编译 LaTeX 并打开 PDF 工作区`**。如果你平时已通过 LaTeX Workshop 按 `Cmd+S` / `Ctrl+S` 自动编译好 PDF、只想秒开不重编，可直接运行 **`Texel: 打开 PDF 批注与 AI 工作区`**。
-3. 在右侧 PDF 面板用 **Box** 拖框或 **Text** 划词标记需要修改的区域，在指令框输入要求（或直接点击下方的预设 Skill 按钮），点击 **`Run AI Revision`**。
-4. 在生成的 **Side-by-Side** / **Typeset Diff** 视图中核对排版效果，必要时点 **`View .tex Diff`** 查看源码差异；逐条点 **`✓ Accept`**（或填写反馈点 **`Revise with feedback`** 再改一轮），最后点 **`Apply accepted`** 自动写回 `.tex` 并重新编译。
+3. PDF 默认适应页宽。用 **框选** 或 **划词** 标记内容后，**AI 批注** 面板会自动展开，窄窗口在下方，宽窗口在右侧。输入要求后点击 **运行 AI 改写**，或直接点击预设技能。收起面板不会丢失批注。
+4. 在 **排版 Diff** 或 **左右对照** 中核对效果，必要时点击 **查看 .tex 对比**。逐条接受或拒绝修改，也可以填写反馈后点击 **按意见重改**。最后点击 **应用已接受**，插件会写回 `.tex` 并重新编译。
 
 ---
 
@@ -139,7 +139,7 @@ PDF 上框选/划词标注 ──▶ SyncTeX 自动定位源码块 ──▶ AI 
 
 ### 自定义项目专属技能（`.texel/skills/*.md`）
 
-在论文项目根目录新建 `.texel/skills/` 文件夹，放入任意 `.md` 文件即可自动变成侧边栏按钮（首行 `# 标题` 为按钮名，其余正文为提示词；如果文件名与内置技能 ID 相同则会覆盖内置技能）：
+在论文项目根目录新建 `.texel/skills/` 文件夹，放入任意 `.md` 文件即可自动变成批注面板中的按钮（首行 `# 标题` 为按钮名，其余正文为提示词；如果文件名与内置技能 ID 相同则会覆盖内置技能）：
 
 ```markdown
 # 摘要字数检查
@@ -157,7 +157,7 @@ PDF 上框选/划词标注 ──▶ SyncTeX 自动定位源码块 ──▶ AI 
 | **命令** | `Texel: Compile LaTeX & Open PDF Workspace` | 编译当前 `.tex` 并打开 PDF 改稿工作区 |
 | **命令** | `Texel: Open PDF Annotator & AI Workspace` | 直接打开已有 PDF（不存在时自动触发编译） |
 | **命令** | `Texel: Set API Key (Secure Storage)` | 将 API Key 存入或移除自 VS Code 安全存储 |
-| **配置** | `texel.language` | 界面语言：`auto`（跟随 VS Code，默认）/ `en` / `zh-CN`；也可直接在 PDF 工具栏一键切换 |
+| **配置** | `texel.language` | 界面语言：`auto`（跟随 VS Code，默认）/ `en` / `zh-CN`；也可在 PDF 工作区底部切换 |
 | **配置** | `texel.aiProvider` | AI 后端：`vscode-lm`（默认）/ `openai-compatible` / `cli` |
 | **配置** | `texel.apiBaseUrl` | OpenAI 兼容接口根地址（**仅限用户级设置**） |
 | **配置** | `texel.model` | 模型名称或 `vscode-lm` 偏好模型族 |

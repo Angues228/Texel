@@ -484,6 +484,7 @@ class TexelWorkspacePanel {
     const cssUri = asset('media', 'webview.css');
     const jsUri = asset('media', 'webview.js');
     const nonce = randomBytes(16).toString('base64');
+    const icon = (d: string) => `<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${d}"/></svg>`;
     // Escaped so a string containing "</script>" cannot end the JSON block early.
     const strings = JSON.stringify(WEBVIEW_STRINGS[this.locale]).replace(/</g, '\\u003c');
 
@@ -505,39 +506,39 @@ class TexelWorkspacePanel {
 </head>
 <body>
   <div class="app">
-    <div class="toolbar">
-      <div class="toolbar-group">
-        <button id="btn-compile" class="primary" type="button" data-i18n="compileBtn"></button>
+    <header class="toolbar">
+      <button id="btn-compile" class="primary" type="button" data-i18n-title="compileBtn">
+        ${icon('M6 4l13 8-13 8Z')}<span data-i18n="compileBtn"></span>
+      </button>
+      <div class="toolbar-group tools" data-i18n-title="selectionToolTitle">
+        <button id="tool-box" type="button" data-i18n-title="toolBoxTitle">
+          ${icon('M8 4H4v4m8-4h1m3 0h4v4m0 4v1m0 3v4h-4m-4 0h-1m-3 0H4v-4m0-4v-1')}<span data-i18n="toolBox"></span>
+        </button>
+        <button id="tool-text" type="button" data-i18n-title="toolTextTitle">
+          ${icon('M5 8V5h14v3m-7-3v14m-3 0h6')}<span data-i18n="toolText"></span>
+        </button>
       </div>
-      <div class="divider"></div>
-      <div class="toolbar-group" data-i18n-title="selectionToolTitle">
-        <button id="tool-box" type="button" data-i18n="toolBox" data-i18n-title="toolBoxTitle"></button>
-        <button id="tool-text" type="button" data-i18n="toolText" data-i18n-title="toolTextTitle"></button>
-      </div>
-      <div class="divider"></div>
-      <div class="toolbar-group">
-        <button id="mode-original" type="button" data-i18n="modeOriginal"></button>
-        <button id="mode-diff" type="button" data-i18n="modeDiff"></button>
-        <button id="mode-side" type="button" data-i18n="modeSide"></button>
-      </div>
-      <div class="divider"></div>
-      <div class="toolbar-group">
-        <button id="zoom-out" type="button">-</button>
-        <span id="zoom-label" class="zoom-label">125%</span>
-        <button id="zoom-in" type="button">+</button>
-      </div>
-      <div class="divider"></div>
-      <div class="toolbar-group" data-i18n-title="colorGroupTitle">
+      <div class="toolbar-group colors" data-i18n-title="colorGroupTitle">
         <button class="color-dot color-red" data-color="red" type="button" data-i18n-title="colorRed"></button>
         <button class="color-dot color-blue" data-color="blue" type="button" data-i18n-title="colorBlue"></button>
         <button class="color-dot color-green" data-color="green" type="button" data-i18n-title="colorGreen"></button>
         <button class="color-dot color-amber" data-color="amber" type="button" data-i18n-title="colorAmber"></button>
       </div>
-      <div class="divider"></div>
-      <div class="toolbar-group">
-        <button id="btn-lang" type="button" data-i18n="langToggleLabel" data-i18n-title="langToggleTitle"></button>
+      <div class="toolbar-group zoom">
+        <button id="zoom-out" type="button" data-i18n-title="zoomOut">${icon('M5 12h14')}</button>
+        <span id="zoom-label"></span>
+        <button id="zoom-in" type="button" data-i18n-title="zoomIn">${icon('M5 12h14m-7-7v14')}</button>
+        <button id="fit-width" type="button" data-i18n-title="fitWidth">${icon('M2 5v14M22 5v14M6 12h12m-9-3-3 3 3 3m6-6 3 3-3 3')}</button>
       </div>
-      <span id="status-pill" class="status-pill"></span>
+      <button id="toggle-panel" type="button" aria-controls="panel" aria-expanded="false" data-i18n-title="panelTitle">
+        ${icon('M10 4q1 8 8 9-7 1-8 9-1-8-8-9 7-1 8-9Zm9-2v6m-3-3h6')}<span data-i18n="panelTitle"></span><b id="mark-count"></b>
+      </button>
+    </header>
+    <div id="error-slot" role="alert"></div>
+    <div id="view-modes" class="toolbar-group" hidden>
+      <button id="mode-original" type="button" data-i18n="modeOriginal"></button>
+      <button id="mode-diff" type="button" data-i18n="modeDiff"></button>
+      <button id="mode-side" type="button" data-i18n="modeSide"></button>
     </div>
 
     <div class="workspace">
@@ -545,26 +546,34 @@ class TexelWorkspacePanel {
         <div id="pdf-columns" class="pdf-columns"></div>
       </div>
 
-      <aside class="sidebar">
-        <div class="sidebar-section">
-          <div class="sidebar-title" data-i18n="aiSectionTitle"></div>
-          <textarea id="instruction-input" rows="3" data-i18n-placeholder="instructionPlaceholder"></textarea>
-          <div id="skill-row" class="skill-row"></div>
-          <div class="action-row">
-            <button id="btn-run-ai" class="primary" type="button" style="flex:1" data-i18n="runAiBtn"></button>
-            <button id="btn-clear-boxes" type="button" data-i18n="clearBtn"></button>
+      <aside id="panel" hidden>
+        <div class="panel-heading">
+          <span class="sidebar-title" id="panel-title"></span>
+          <button id="switch-panel" type="button" hidden></button>
+          <button id="close-panel" type="button" data-i18n-title="closePanel">${icon('M6 6l12 12M6 18 18 6')}</button>
+        </div>
+        <div id="composer">
+          <div class="annotations">
+            <div class="section-heading">
+              <span data-i18n="annotationsTitle"></span>
+              <button id="btn-clear-boxes" type="button" data-i18n="clearBtn"></button>
+            </div>
+            <div id="annotation-list"></div>
           </div>
-          <div id="error-slot" style="margin-top:8px;"></div>
+          <div class="instructions">
+            <textarea id="instruction-input" rows="2" data-i18n-placeholder="instructionPlaceholder"></textarea>
+            <div id="skill-row" class="skill-row"></div>
+            <button id="btn-run-ai" class="primary" type="button" data-i18n="runAiBtn"></button>
+          </div>
         </div>
-
-        <div id="review-section" class="sidebar-section review-section" style="display:none;"></div>
-
-        <div class="sidebar-section" style="border-bottom:none; padding-bottom:4px;">
-          <div class="sidebar-title" style="margin-bottom:0;" data-i18n="annotationsTitle"></div>
-        </div>
-        <div id="annotation-list" class="sidebar-scroll"></div>
+        <div id="review-section" hidden></div>
       </aside>
     </div>
+    <footer>
+      <span id="status-pill" role="status"></span>
+      <span id="page-count"></span>
+      <button id="btn-lang" type="button" data-i18n="langToggleLabel" data-i18n-title="langToggleTitle"></button>
+    </footer>
   </div>
   <button id="mark-btn" class="primary mark-btn" type="button" style="display:none;" data-i18n="markSelectionBtn"></button>
 

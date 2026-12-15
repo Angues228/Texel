@@ -13,7 +13,8 @@
     diffBase64: null,
     viewMode: 'original', // 'original' | 'diff' | 'side-by-side'
     tool: 'box', // 'box' | 'text'
-    scale: 1.25,
+    scale: null, // null fits each page to its column
+    reviewing: false,
     activeColor: 'blue',
     skills: [],
     annotations: [], // { id, box, source, error }
@@ -35,6 +36,16 @@
     zoomOut: document.getElementById('zoom-out'),
     zoomIn: document.getElementById('zoom-in'),
     zoomLabel: document.getElementById('zoom-label'),
+    fitWidth: document.getElementById('fit-width'),
+    viewModes: document.getElementById('view-modes'),
+    pageCount: document.getElementById('page-count'),
+    pdfPane: document.querySelector('.pdf-pane'),
+    panel: document.getElementById('panel'),
+    togglePanel: document.getElementById('toggle-panel'),
+    switchPanel: document.getElementById('switch-panel'),
+    panelTitle: document.getElementById('panel-title'),
+    markCount: document.getElementById('mark-count'),
+    composer: document.getElementById('composer'),
     btnLang: document.getElementById('btn-lang'),
     statusPill: document.getElementById('status-pill'),
     pdfColumns: document.getElementById('pdf-columns'),
@@ -57,16 +68,12 @@
   }
 
   function afterLabelText() {
-    return state.pendingRevision && state.pendingRevision.usedDiffFallback
-      ? t('colUpdatedPdf')
-      : t('colTypesetDiff');
+    return state.pendingRevision?.usedDiffFallback ? t('colUpdatedPdf') : t('modeDiff');
   }
 
   function columnLabelText(kind) {
     if (kind === 'before') return t('colBefore');
-    if (kind === 'after') return t('colAfter', { label: afterLabelText() });
-    if (kind === 'diff') return afterLabelText();
-    return t('colCompiledPdf');
+    return t('colAfter', { label: afterLabelText() });
   }
 
   // Static labels name their string key in data-i18n, data-i18n-title, or data-i18n-placeholder.
@@ -110,6 +117,7 @@
   }
 
   const fileName = (p) => p.split(/[\\/]/).pop();
+  const lines = ({ startLine, endLine }) => startLine === endLine ? startLine : `${startLine}-${endLine}`;
   const newId = () => `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
   function setStatus(text, busy) {
@@ -128,11 +136,12 @@
     els.toolBox.classList.toggle('active', state.tool === 'box');
     els.toolText.classList.toggle('active', state.tool === 'text');
 
-    const hasDiff = Boolean(state.diffBase64);
-    els.modeDiff.disabled = !hasDiff;
-    els.modeSideBySide.disabled = !hasDiff;
-
-    els.zoomLabel.textContent = `${Math.round(state.scale * 100)}%`;
+    els.viewModes.hidden = !state.pendingRevision;
+    els.modeDiff.textContent = afterLabelText();
+    els.toolBox.disabled = els.toolText.disabled = state.viewMode === 'diff';
+    els.fitWidth.classList.toggle('active', state.scale === null);
+    els.statusPill.classList.toggle('busy', state.busy);
+    els.statusPill.title = state.statusText;
     els.statusPill.textContent = state.statusText;
     els.btnCompile.disabled = state.busy;
     els.btnRunAi.disabled = state.busy;
@@ -142,6 +151,9 @@
     document.querySelectorAll('.color-dot').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.color === state.activeColor);
     });
+    document.querySelectorAll('.tools button, .color-dot, #view-modes button, #fit-width').forEach((btn) => {
+      btn.setAttribute('aria-pressed', btn.classList.contains('active'));
+    });
     document.querySelectorAll('.overlay').forEach((o) => o.classList.toggle('passthrough', state.tool === 'text'));
   }
 
@@ -150,6 +162,7 @@
     state.skills.forEach((skill) => {
       const btn = document.createElement('button');
       btn.type = 'button';
+      btn.disabled = state.busy;
       btn.textContent = skill.label;
       btn.title = t('skillTooltip', { label: skill.label });
       btn.addEventListener('click', () => triggerAiRevision(skill.id));
@@ -158,6 +171,7 @@
   }
 
   function renderError() {
+    els.statusPill.hidden = Boolean(state.errorText);
     els.errorSlot.innerHTML = state.errorText
       ? `<div class="error-banner">${escapeHtml(state.errorText)}</div>`
       : '';
@@ -181,14 +195,15 @@
     return cached;
   }
 
-  function placeRect(el, r) {
-    el.style.left = `${r.x * state.scale}px`;
-    el.style.top = `${r.y * state.scale}px`;
-    el.style.width = `${r.width * state.scale}px`;
-    el.style.height = `${r.height * state.scale}px`;
+  function placeRect(el, r, scale) {
+    el.style.left = `${r.x * scale}px`;
+    el.style.top = `${r.y * scale}px`;
+    el.style.width = `${r.width * scale}px`;
+    el.style.height = `${r.height * scale}px`;
   }
 
   function renderPageBoxes(overlay, pageNum) {
+    const scale = Number(overlay.parentElement.dataset.scale);
     overlay.querySelectorAll('.box-rect').forEach((n) => n.remove());
     state.annotations.forEach((ann, index) => {
       if (ann.box.page !== pageNum) {
@@ -199,11 +214,13 @@
       rects.forEach((r, i) => {
         const el = document.createElement('div');
         el.className = `box-rect color-${ann.box.color}${isText ? ' text-mark' : ''}`;
-        placeRect(el, r);
+        placeRect(el, r, scale);
         if (i === 0) {
           const badge = document.createElement('span');
           badge.className = 'box-badge';
-          badge.textContent = ann.source ? `#${index + 1} L${ann.source.startLine}-${ann.source.endLine}` : `#${index + 1}`;
+          badge.style.left = `${4 - r.x * scale}px`;
+          badge.textContent = String(index + 1);
+          if (ann.source) el.title = `${fileName(ann.source.file)}:${lines(ann.source)}`;
           el.appendChild(badge);
         }
         el.addEventListener('click', (ev) => {
@@ -222,12 +239,16 @@
 
   function addAnnotation(box) {
     state.annotations.push({ id: box.id, box, source: null, error: null });
+    state.reviewing = false;
+    setPanelOpen(true);
     refreshAllOverlays();
     renderSidebar();
+    els.annotationList.lastElementChild.scrollIntoView({ block: 'nearest' });
+    els.pdfColumns.querySelector(`.overlay[data-page="${box.page}"] .box-rect:last-child`)?.scrollIntoView({ block: 'nearest' });
     send({ type: 'resolveAnnotation', box });
   }
 
-  function attachPageHandlers(wrapper, overlay, pageNum) {
+  function attachPageHandlers(wrapper, overlay, pageNum, scale) {
     wrapper.addEventListener('dblclick', (ev) => {
       if (ev.target instanceof Element && ev.target.closest('.box-rect')) {
         return;
@@ -236,8 +257,8 @@
       send({
         type: 'jumpToSource',
         page: pageNum,
-        x: (ev.clientX - rect.left) / state.scale,
-        y: (ev.clientY - rect.top) / state.scale
+        x: (ev.clientX - rect.left) / scale,
+        y: (ev.clientY - rect.top) / scale
       });
     });
 
@@ -296,10 +317,10 @@
       addAnnotation({
         id: newId(),
         page: pageNum,
-        x: left / state.scale,
-        y: top / state.scale,
-        width: width / state.scale,
-        height: height / state.scale,
+        x: left / scale,
+        y: top / scale,
+        width: width / scale,
+        height: height / scale,
         color: state.activeColor,
         note: ''
       });
@@ -323,13 +344,14 @@
         return;
       }
       const base = wrapper.getBoundingClientRect();
+      const scale = Number(wrapper.dataset.scale);
       const rects = [...sel.getRangeAt(0).getClientRects()]
         .filter((r) => r.width > 1 && r.height > 1 && r.top >= base.top - 1 && r.bottom <= base.bottom + 1)
         .map((r) => ({
-          x: (r.left - base.left) / state.scale,
-          y: (r.top - base.top) / state.scale,
-          width: r.width / state.scale,
-          height: r.height / state.scale
+          x: (r.left - base.left) / scale,
+          y: (r.top - base.top) / scale,
+          width: r.width / scale,
+          height: r.height / scale
         }));
       if (rects.length === 0) {
         return;
@@ -389,7 +411,9 @@
     window.getSelection().removeAllRanges();
   });
 
-  async function renderPdfColumn(base64, colKind, interactive, col, seq) {
+  async function renderPdfColumn(base64, colKind, interactive, width, seq) {
+    const col = document.createElement('div');
+    col.className = 'pdf-column';
     if (colKind) {
       const lbl = document.createElement('div');
       lbl.className = 'column-label';
@@ -399,68 +423,99 @@
     }
 
     const pdf = await loadPdfDocument(base64);
-    if (seq !== renderSeq) {
-      return;
-    }
-    const dpr = window.devicePixelRatio || 1;
-
+    col.dataset.total = String(pdf.numPages);
     for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
       if (seq !== renderSeq) {
         return;
       }
       const page = await pdf.getPage(pageNum);
-      const viewport = page.getViewport({ scale: state.scale });
+      const natural = page.getViewport({ scale: 1 });
+      const scale = state.scale ?? Math.min(2.5, width / natural.width);
 
       const wrapper = document.createElement('div');
       wrapper.className = 'page-wrapper';
       wrapper.dataset.page = String(pageNum);
       wrapper.dataset.interactive = interactive ? '1' : '0';
-      wrapper.style.width = `${viewport.width}px`;
-      wrapper.style.height = `${viewport.height}px`;
-
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.floor(viewport.width * dpr);
-      canvas.height = Math.floor(viewport.height * dpr);
-      canvas.style.width = `${viewport.width}px`;
-      canvas.style.height = `${viewport.height}px`;
-      const ctx = canvas.getContext('2d');
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      await page.render({ canvasContext: ctx, viewport }).promise;
-      if (seq !== renderSeq) {
-        return;
-      }
-      wrapper.appendChild(canvas);
+      wrapper.dataset.scale = String(scale);
+      wrapper.style.width = `${natural.width * scale}px`;
+      wrapper.style.height = `${natural.height * scale}px`;
+      pages.set(wrapper, page);
       col.appendChild(wrapper);
-
-      if (!interactive) {
-        continue;
-      }
-
-      const textLayer = document.createElement('div');
-      textLayer.className = 'textLayer';
-      textLayer.style.setProperty('--scale-factor', String(viewport.scale));
-      wrapper.appendChild(textLayer);
-      page
-        .getTextContent()
-        .then((textContentSource) => {
-          if (seq === renderSeq) {
-            return window.pdfjsLib.renderTextLayer({ textContentSource, container: textLayer, viewport }).promise;
-          }
-        })
-        .catch(() => {});
-
-      const overlay = document.createElement('div');
-      overlay.className = `overlay${state.tool === 'text' ? ' passthrough' : ''}`;
-      overlay.dataset.page = String(pageNum);
-      wrapper.appendChild(overlay);
-      renderPageBoxes(overlay, pageNum);
-      attachPageHandlers(wrapper, overlay, pageNum);
     }
+    return col;
+  }
+
+  // Reserve page sizes for scrolling, but rasterize only near the viewport during resizing.
+  const pages = new WeakMap();
+  const visiblePages = new IntersectionObserver((entries) => {
+    for (const { target, isIntersecting } of entries) {
+      if (!isIntersecting || !target.isConnected) continue;
+      visiblePages.unobserve(target);
+      paintPage(target).catch((err) => {
+        if (target.isConnected) showRenderError(err);
+      });
+    }
+  }, { root: els.pdfPane, rootMargin: '600px' });
+
+  async function paintPage(wrapper) {
+    const page = pages.get(wrapper);
+    const scale = Number(wrapper.dataset.scale);
+    const viewport = page.getViewport({ scale });
+    const dpr = window.devicePixelRatio || 1;
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.floor(viewport.width * dpr);
+    canvas.height = Math.floor(viewport.height * dpr);
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    await page.render({ canvasContext: ctx, viewport }).promise;
+    if (!wrapper.isConnected) return;
+    wrapper.appendChild(canvas);
+    if (wrapper.dataset.interactive !== '1') return;
+
+    const textLayer = document.createElement('div');
+    textLayer.className = 'textLayer';
+    textLayer.style.setProperty('--scale-factor', String(scale));
+    const overlay = document.createElement('div');
+    overlay.className = `overlay${state.tool === 'text' ? ' passthrough' : ''}`;
+    overlay.dataset.page = wrapper.dataset.page;
+    wrapper.append(textLayer, overlay);
+    renderPageBoxes(overlay, page.pageNumber);
+    attachPageHandlers(wrapper, overlay, page.pageNumber, scale);
+
+    const textContentSource = await page.getTextContent();
+    if (wrapper.isConnected) {
+      await window.pdfjsLib.renderTextLayer({ textContentSource, container: textLayer, viewport }).promise;
+    }
+  }
+
+  function showRenderError(err) {
+    state.errorText = t('renderError', { error: err.message || String(err) });
+    renderError();
+  }
+
+  function currentPage() {
+    const pane = els.pdfPane;
+    const middle = pane.scrollTop + pane.clientHeight / 2;
+    const column = els.pdfColumns.firstElementChild;
+    if (!column) return;
+    for (const page of column.children) {
+      if (page.dataset.page && page.offsetTop + page.offsetHeight >= middle) return page;
+    }
+    return column.querySelector('.page-wrapper:last-child');
+  }
+
+  function updatePageInfo() {
+    const page = currentPage();
+    if (!page) return;
+    els.pageCount.textContent = `${page.dataset.page} / ${page.parentElement.dataset.total}`;
+    const scale = Number(page.dataset.scale);
+    els.zoomLabel.textContent = `${Math.round(scale * 100)}%`;
+    els.zoomOut.disabled = scale <= 0.1;
+    els.zoomIn.disabled = scale >= 2.5;
   }
 
   async function renderPdfPane() {
     const seq = ++renderSeq;
-    els.pdfColumns.innerHTML = '';
     els.markBtn.style.display = 'none';
     if (!state.originalBase64) {
       els.pdfColumns.innerHTML = `<div class="empty-hint">${t('emptyPdfHint')}</div>`;
@@ -468,35 +523,39 @@
     }
 
     try {
-      if (state.viewMode === 'side-by-side' && state.diffBase64) {
-        const beforeCol = document.createElement('div');
-        const afterCol = document.createElement('div');
-        beforeCol.className = 'pdf-column';
-        afterCol.className = 'pdf-column';
-        els.pdfColumns.append(beforeCol, afterCol);
-        await Promise.all([
-          renderPdfColumn(state.originalBase64, 'before', true, beforeCol, seq),
-          renderPdfColumn(state.diffBase64, 'after', false, afterCol, seq)
-        ]);
-      } else {
-        const col = document.createElement('div');
-        col.className = 'pdf-column';
-        els.pdfColumns.appendChild(col);
-        if (state.viewMode === 'diff' && state.diffBase64) {
-          await renderPdfColumn(state.diffBase64, 'diff', false, col, seq);
-        } else {
-          await renderPdfColumn(state.originalBase64, 'compiled', true, col, seq);
-        }
+      const pane = els.pdfPane;
+      const side = state.viewMode === 'side-by-side';
+      const gap = parseFloat(getComputedStyle(els.pdfColumns).columnGap);
+      const available = pane.clientWidth - 2 * parseFloat(getComputedStyle(pane).paddingLeft);
+      if (available <= gap) return;
+      const width = Math.floor(side ? (available - gap) / 2 : available);
+      const columns = [];
+      if (state.viewMode !== 'diff') {
+        columns.push(renderPdfColumn(state.originalBase64, side ? 'before' : null, true, width, seq));
       }
+      if (state.viewMode !== 'original') {
+        columns.push(renderPdfColumn(state.diffBase64, side ? 'after' : null, false, width, seq));
+      }
+      const rendered = await Promise.all(columns);
+      if (seq !== renderSeq) return;
+
+      // Keep the same part of the page in view across zoom, layout and review changes.
+      const old = currentPage();
+      const offset = old && (pane.scrollTop - old.offsetTop) / old.offsetHeight;
+      visiblePages.disconnect();
+      els.pdfColumns.replaceChildren(...rendered);
+      const next = old && rendered[0].querySelector(`[data-page="${old.dataset.page}"]`);
+      if (next) pane.scrollTop = next.offsetTop + offset * next.offsetHeight;
+      els.pdfColumns.querySelectorAll('.page-wrapper').forEach((wrapper) => visiblePages.observe(wrapper));
+      updatePageInfo();
     } catch (err) {
-      if (seq === renderSeq) {
-        state.errorText = t('renderError', { error: err && err.message ? err.message : String(err) });
-        renderError();
-      }
+      if (seq === renderSeq) showRenderError(err);
     }
   }
 
   function renderAnnotations() {
+    els.markCount.textContent = state.annotations.length || '';
+    els.btnClearBoxes.hidden = !state.annotations.length;
     if (state.annotations.length === 0) {
       els.annotationList.innerHTML = `<div class="empty-hint">${t('emptyAnnotationsHint')}</div>`;
       return;
@@ -506,7 +565,7 @@
       const card = document.createElement('div');
       card.className = 'card';
       const locLabel = ann.source
-        ? `${fileName(ann.source.file)}:${ann.source.startLine}-${ann.source.endLine}`
+        ? `${fileName(ann.source.file)}:${lines(ann.source)}`
         : ann.error
         ? t('synctexFailed')
         : t('synctexMapping');
@@ -560,20 +619,25 @@
 
   function renderReview() {
     const rev = state.pendingRevision;
-    if (!rev) {
-      els.reviewSection.style.display = 'none';
-      els.reviewSection.innerHTML = '';
-      return;
-    }
-    els.reviewSection.style.display = 'block';
-    els.reviewSection.innerHTML = `<div class="sidebar-title">${escapeHtml(t('proposedEditsTitle', { count: rev.edits.length }))}</div>`;
+    const title = rev && t('proposedEditsTitle', { count: rev.edits.length });
+    els.panelTitle.textContent = state.reviewing ? title : t('aiSectionTitle');
+    els.switchPanel.hidden = !rev;
+    els.switchPanel.textContent = state.reviewing ? t('panelTitle') : title;
+    els.composer.hidden = state.reviewing;
+    els.reviewSection.hidden = !state.reviewing;
+    const scrollTop = els.reviewSection.querySelector('.edits')?.scrollTop || 0;
+    els.reviewSection.replaceChildren();
+    if (!state.reviewing) return;
+    const list = document.createElement('div');
+    list.className = 'edits';
+    els.reviewSection.appendChild(list);
 
     rev.edits.forEach((edit) => {
       const card = document.createElement('div');
       card.className = `card decision-${edit.decision || 'pending'}`;
       card.innerHTML = `
         <div class="card-header">
-          <b>${escapeHtml(fileName(edit.file))} L${edit.startLine}-${edit.endLine}</b>
+          <b>${escapeHtml(fileName(edit.file))} L${lines(edit)}</b>
           <button type="button" data-act="texdiff">${escapeHtml(t('viewTexDiffBtn'))}</button>
         </div>
         <div class="explanation">${escapeHtml(edit.explanation)}</div>
@@ -597,7 +661,7 @@
         edit.comment = e.target.value;
         updateReviewButtons();
       });
-      els.reviewSection.appendChild(card);
+      list.appendChild(card);
     });
 
     const actions = document.createElement('div');
@@ -641,9 +705,9 @@
     actions.querySelector('[data-act="discard"]').addEventListener('click', () => {
       clearRevision();
       send({ type: 'rejectRevision' });
-      renderPdfPane();
     });
     updateReviewButtons();
+    list.scrollTop = scrollTop;
   }
 
   // Edits the author commented on and did not accept go back to the AI.
@@ -674,10 +738,12 @@
 
   function clearRevision() {
     state.pendingRevision = null;
+    state.reviewing = false;
     state.diffBase64 = null;
     state.viewMode = 'original';
     renderToolbar();
     renderSidebar();
+    renderPdfPane();
   }
 
   function renderSidebar() {
@@ -723,6 +789,21 @@
   }
 
   // Wire toolbar controls
+  function setPanelOpen(open) {
+    els.panel.hidden = !open;
+    els.togglePanel.setAttribute('aria-expanded', String(open));
+  }
+
+  els.togglePanel.addEventListener('click', () => setPanelOpen(els.panel.hidden));
+  document.getElementById('close-panel').addEventListener('click', () => {
+    setPanelOpen(false);
+    els.togglePanel.focus();
+  });
+  els.switchPanel.addEventListener('click', () => {
+    state.reviewing = !state.reviewing;
+    renderReview();
+  });
+
   els.btnCompile.addEventListener('click', () => {
     state.errorText = '';
     renderError();
@@ -747,23 +828,41 @@
   ].forEach(([btn, mode]) =>
     btn.addEventListener('click', () => {
       if (mode !== 'original' && !state.diffBase64) return;
+      if (mode === state.viewMode) return;
+      if (mode === 'side-by-side' || state.viewMode === 'side-by-side') state.scale = null;
       state.viewMode = mode;
       renderToolbar();
       renderPdfPane();
     })
   );
 
-  els.zoomOut.addEventListener('click', () => {
-    state.scale = Math.max(0.6, +(state.scale - 0.15).toFixed(2));
+  function zoomBy(delta) {
+    const page = currentPage();
+    if (!page) return;
+    const scale = state.scale ?? Number(page.dataset.scale);
+    state.scale = Math.min(2.5, Math.max(0.1, +(scale + delta).toFixed(2)));
+    renderToolbar();
+    renderPdfPane();
+  }
+
+  els.zoomOut.addEventListener('click', () => zoomBy(-0.15));
+  els.zoomIn.addEventListener('click', () => zoomBy(0.15));
+  els.fitWidth.addEventListener('click', () => {
+    state.scale = null;
     renderToolbar();
     renderPdfPane();
   });
 
-  els.zoomIn.addEventListener('click', () => {
-    state.scale = Math.min(2.5, +(state.scale + 0.15).toFixed(2));
-    renderToolbar();
-    renderPdfPane();
-  });
+  els.pdfPane.addEventListener('scroll', updatePageInfo);
+  let lastWidth;
+  let resizeTimer;
+  new ResizeObserver(([{ contentRect }]) => {
+    updatePageInfo();
+    if (lastWidth === contentRect.width) return;
+    lastWidth = contentRect.width;
+    clearTimeout(resizeTimer);
+    if (state.originalBase64 && state.scale === null) resizeTimer = setTimeout(renderPdfPane, 100);
+  }).observe(els.pdfPane);
 
   document.querySelectorAll('.color-dot').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -801,9 +900,7 @@
       case 'pdfData':
         // A pending revision keeps its diff; only clearRevision() drops it.
         state.originalBase64 = msg.originalBase64;
-        renderToolbar();
         renderPdfPane();
-        renderSidebar();
         break;
       case 'annotationResolved': {
         const item = state.annotations.find((a) => a.id === msg.boxId);
@@ -830,7 +927,10 @@
           usedDiffFallback: Boolean(msg.usedDiffFallback)
         };
         state.diffBase64 = msg.diffBase64;
-        state.viewMode = 'side-by-side';
+        state.reviewing = true;
+        setPanelOpen(true);
+        state.scale = null;
+        state.viewMode = els.pdfPane.clientWidth < 820 ? 'diff' : 'side-by-side';
         renderToolbar();
         renderSidebar();
         renderPdfPane();
@@ -841,7 +941,6 @@
           state.annotations = state.annotations.filter((a) => !drop.has(a.id));
         }
         clearRevision();
-        refreshAllOverlays();
         break;
       case 'status':
         setStatus(msg.text, msg.busy);
@@ -856,5 +955,6 @@
   });
 
   applyLocale();
+  renderPdfPane();
   send({ type: 'ready' });
 })();

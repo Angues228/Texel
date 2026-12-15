@@ -10,7 +10,7 @@
 </p>
 
 > **Platforms**: macOS / Windows / Linux (VS Code `1.90.0+`)  
-> **UI Language**: English & Simplified Chinese (auto-follows VS Code language, with a one-click `中文 / EN` toggle in the PDF toolbar)  
+> **UI Language**: English & Simplified Chinese (follows VS Code by default; switch with `中文 / EN` at the bottom of the PDF workspace)<br>
 > **Prerequisites**: A local TeX distribution providing `latexmk`, `synctex`, and `latexdiff`  
 > **Workflow**: Mark regions directly on the compiled PDF → SyncTeX maps to source lines → AI rewrites with instructions or skills → review typeset `latexdiff` before/after diffs → accept and apply safely to `.tex`.  
 > **AI Backends**: Vendor-neutral — supports VS Code built-in Language Models (`vscode-lm`), any OpenAI-compatible API (OpenAI / Gemini / DeepSeek / local Ollama, etc.), and local CLI agents.  
@@ -92,7 +92,7 @@ Make sure `latexmk`, `synctex`, and `latexdiff` are available on your machine:
 
 1. Open any `.tex` file in VS Code.
 2. Click the <img src="./media/icon.png" alt="Texel" width="18" height="18" align="absmiddle" /> **Texel icon** in the editor title bar, or run **`Texel: Compile LaTeX & Open PDF Workspace`** from the Command Palette (`Cmd+Shift+P` / `Ctrl+Shift+P`). If you already auto-compile on save (`Cmd+S` / `Ctrl+S`) via LaTeX Workshop and want to open the existing PDF immediately without recompiling, run **`Texel: Open PDF Annotator & AI Workspace`**.
-3. Use **Box** or **Text** mode to mark regions on the PDF, type an instruction or click a skill button, and click **`Run AI Revision`**.
+3. The PDF fits the pane width by default. Use **Box** or **Text** to mark a region. **AI & Notes** opens below the PDF in split view or on the right in wider panes. Enter an instruction and click **Run AI Revision**, or click a skill to run it directly. Collapse the panel to read without losing your marks.
 4. Inspect the **Side-by-Side** / **Typeset Diff** view (and **`View .tex Diff`** if desired), mark edits **`✓ Accept`** / **`✗ Reject`** (or add comments and run **`Revise with feedback`**), then click **`Apply accepted`** to save changes and recompile automatically.
 
 ---
@@ -157,7 +157,7 @@ Save as `.texel/skills/abstract-check.md`, then click **`Compile PDF`** or reope
 | **Command** | `Texel: Compile LaTeX & Open PDF Workspace` | Compile the active `.tex` file and open the PDF workspace |
 | **Command** | `Texel: Open PDF Annotator & AI Workspace` | Open an existing PDF (compiles if missing) |
 | **Command** | `Texel: Set API Key (Secure Storage)` | Store or remove your API key in VS Code `SecretStorage` |
-| **Setting** | `texel.language` | Interface language: `auto` (default, follows VS Code), `en`, or `zh-CN` (also switchable live from the PDF toolbar) |
+| **Setting** | `texel.language` | Interface language: `auto` (default, follows VS Code), `en`, or `zh-CN` (also switchable at the bottom of the PDF workspace) |
 | **Setting** | `texel.aiProvider` | AI backend: `vscode-lm` (default), `openai-compatible`, or `cli` |
 | **Setting** | `texel.apiBaseUrl` | Base URL for OpenAI-compatible APIs (**User/Machine scope only**) |
 | **Setting** | `texel.model` | Model name or preferred `vscode-lm` family hint |
