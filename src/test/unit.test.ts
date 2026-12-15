@@ -11,7 +11,13 @@ import {
   loadSkills,
   parseAiResponse
 } from '../ai';
-import { applyEdits, applySnippetReplacement, getEnvWithTexPath, relocateSnippet } from '../compiler';
+import {
+  applyEdits,
+  applySnippetReplacement,
+  detectEngine,
+  getEnvWithTexPath,
+  relocateSnippet
+} from '../compiler';
 import {
   BUILTIN_SKILL_LABELS_ZH,
   HOST_STRINGS,
@@ -197,6 +203,39 @@ describe('getEnvWithTexPath', () => {
     const dir = os.tmpdir();
     assert.equal(getEnvWithTexPath(dir).PATH?.split(path.delimiter)[0], dir);
     assert.ok(!getEnvWithTexPath('/no/such/dir').PATH?.includes('/no/such/dir'));
+  });
+});
+
+describe('detectEngine', () => {
+  const engineFor = (files: Record<string, string>) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'texel-engine-'));
+    try {
+      for (const [name, text] of Object.entries(files)) {
+        fs.writeFileSync(path.join(dir, name), text);
+      }
+      return detectEngine(path.join(dir, 'main.tex'));
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it('defaults to pdflatex and ignores packages in comments', () => {
+    assert.equal(engineFor({ 'main.tex': '\\documentclass{article}\n\\usepackage{amsmath}' }), 'pdflatex');
+    assert.equal(engineFor({ 'main.tex': '\\documentclass{article}\n% \\usepackage{fontspec}' }), 'pdflatex');
+  });
+
+  it('picks xelatex when the root file or a local class needs it', () => {
+    assert.equal(engineFor({ 'main.tex': '\\usepackage[no-math]{fontspec}' }), 'xelatex');
+    assert.equal(
+      engineFor({ 'main.tex': '\\documentclass[cjk]{loom}', 'loom.cls': '\\RequirePackage{xcolor,xeCJK}' }),
+      'xelatex'
+    );
+  });
+
+  it('picks lualatex for LuaTeX-only packages, and a magic comment overrides everything', () => {
+    assert.equal(engineFor({ 'main.tex': '\\usepackage{fontspec}\n\\usepackage{luatexja}' }), 'lualatex');
+    assert.equal(engineFor({ 'main.tex': '% !TeX TS-program = LuaLaTeX\n\\documentclass{article}' }), 'lualatex');
+    assert.equal(engineFor({ 'main.tex': '%!TEX program = pdflatex\n\\usepackage{fontspec}' }), 'pdflatex');
   });
 });
 

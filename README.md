@@ -220,7 +220,11 @@ Texel/
 ### 4. Why does `Typeset Diff` sometimes show `Updated PDF` instead of red/blue diff markup?
 - On unusual custom macros or complex tables, `latexdiff` output can fail to compile. Texel automatically falls back to showing the clean updated PDF so your workflow isn't blocked; you can still inspect exact source edits via **`View .tex Diff`**.
 
-### 5. Known Limitations (v0.1.0)
+### 5. Which TeX engine does Texel use?
+- Texel picks the engine for each compile. A `% !TEX program = xelatex` (or `lualatex` / `pdflatex`) line in the root `.tex` file always wins. Without one, Texel uses `xelatex` when the root file or a `.cls` / `.sty` file next to it loads `fontspec`, `xeCJK`, `unicode-math`, `polyglossia`, or `libertinus-otf`; `lualatex` for `luatexja`, `luacode`, or `luaotfload`; and `pdflatex` otherwise.
+- If the PDF shows font settings such as `RawFeature = ...` as body text, the template needs XeLaTeX or LuaLaTeX: add the magic comment above and click **`Compile PDF`** again.
+
+### 6. Known Limitations (v0.1.0)
 - When a single revision modifies multiple `.tex` files, the typeset PDF diff currently previews the first edited file (other files still support **`View .tex Diff`** and apply normally).
 - Applying accepted edits updates each modified file as a single document replace, so Undo (`Cmd+Z` / `Ctrl+Z`) reverts the batch in one step.
 

@@ -223,7 +223,11 @@ Texel/
 ### 5）在受限模式下点击编译或 AI 提示需要 trusted workspace？
 - 这是正常的安全拦截。确认该论文仓库可信后，点击窗口顶部提示条的 **`管理`（Manage）** 或左下角 **`受限模式`（Restricted Mode）** 信任该文件夹即可恢复全部功能。
 
-### 6）当前已知限制（v0.1.0）
+### 6）Texel 用哪个 TeX 引擎编译？
+- 每次编译时自动选择。主 `.tex` 文件里写了 `% !TEX program = xelatex`（或 `lualatex` / `pdflatex`）时始终以它为准。没写时，如果主文件或同目录的 `.cls` / `.sty` 加载了 `fontspec`、`xeCJK`、`unicode-math`、`polyglossia` 或 `libertinus-otf`，就用 `xelatex`；加载了 `luatexja`、`luacode` 或 `luaotfload` 就用 `lualatex`；其余情况用 `pdflatex`。
+- 如果 PDF 正文里出现 `RawFeature = ...` 这类字体设置文字，说明模板需要 XeLaTeX 或 LuaLaTeX：在主文件加上述魔法注释后重新点击 **`编译 PDF`**。
+
+### 7）当前已知限制（v0.1.0）
 - 一次修订同时涉及多个 `.tex` 文件时，右侧排版级 PDF Diff 目前只预览第一个被修改的文件（其余文件仍可通过 **`View .tex Diff`** 查看源码差异并正常应用）。
 - 点击 **`Apply accepted`** 写回 `.tex` 时当前采用整文件范围更新，撤销（`Cmd+Z`）会一次性撤回该次全部改动。
 

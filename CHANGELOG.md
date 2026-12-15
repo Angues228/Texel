@@ -1,5 +1,8 @@
 # Changelog
 
+## [Unreleased]
+- Compile with XeLaTeX or LuaLaTeX when the document needs it: a `% !TEX program = ...` line wins, otherwise packages such as `fontspec` or `xeCJK` in the root file or a local `.cls` / `.sty` select the engine. Templates that require XeLaTeX no longer print their font setup as body text.
+
 ## [0.1.0] - 2026-11-20
 - Initial public release of Texel: lightweight PDF-centric AI LaTeX workspace inside VS Code.
 - Interactive `pdf.js` PDF viewer with **Box** and **Text** selection tools, color-grouped annotations, and double-click reverse SyncTeX jump.

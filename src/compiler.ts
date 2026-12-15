@@ -17,6 +17,42 @@ export function getEnvWithTexPath(texBinPath?: string): NodeJS.ProcessEnv {
   return env;
 }
 
+export type TexEngine = 'pdflatex' | 'xelatex' | 'lualatex';
+
+const LATEXMK_ENGINE_FLAG: Record<TexEngine, string> = {
+  pdflatex: '-pdf',
+  xelatex: '-xelatex',
+  lualatex: '-lualatex'
+};
+const MAGIC_PROGRAM_RE = /^%\s*!\s*TeX\s+(?:TS-)?program\s*=\s*(pdflatex|xelatex|lualatex)\b/im;
+const loads = (packages: string) =>
+  new RegExp(`\\\\(?:usepackage|RequirePackage)\\s*(?:\\[[^\\]]*\\])?\\s*\\{[^}]*\\b(?:${packages})\\b`);
+const NEEDS_LUATEX_RE = loads('luatexja|luacode|luaotfload');
+const NEEDS_XETEX_OR_LUATEX_RE = loads('fontspec|xeCJK|unicode-math|polyglossia|libertinus-otf');
+
+/**
+ * The engine for the root .tex file. A `% !TEX program = ...` line wins. Otherwise the
+ * root file and the .cls/.sty files beside it are checked for packages that pdfTeX
+ * cannot run (pdflatex would print their font setup as body text); pdflatex if none.
+ */
+export function detectEngine(texPath: string): TexEngine {
+  const root = fs.readFileSync(texPath, 'utf8');
+  const magic = root.match(MAGIC_PROGRAM_RE);
+  if (magic) {
+    return magic[1].toLowerCase() as TexEngine;
+  }
+  const dir = path.dirname(texPath);
+  const localClasses = fs
+    .readdirSync(dir)
+    .filter((name) => /\.(cls|sty)$/i.test(name))
+    .map((name) => fs.readFileSync(path.join(dir, name), 'utf8'));
+  const code = [root, ...localClasses].map((text) => text.replace(/(?<!\\)%.*$/gm, '')).join('\n');
+  if (NEEDS_LUATEX_RE.test(code)) {
+    return 'lualatex';
+  }
+  return NEEDS_XETEX_OR_LUATEX_RE.test(code) ? 'xelatex' : 'pdflatex';
+}
+
 export async function compileLatex(
   texPath: string,
   texBinPath?: string
@@ -25,13 +61,14 @@ export async function compileLatex(
   const dir = path.dirname(absTex);
   const baseName = path.basename(absTex);
   const pdfPath = absTex.replace(/\.tex$/i, '.pdf');
+  const engineFlag = LATEXMK_ENGINE_FLAG[detectEngine(absTex)];
 
   let stdout = '';
   let stderr = '';
   try {
     const res = await execFileAsync(
       'latexmk',
-      ['-pdf', '-synctex=1', '-interaction=nonstopmode', '-file-line-error', baseName],
+      [engineFlag, '-synctex=1', '-interaction=nonstopmode', '-file-line-error', baseName],
       {
         cwd: dir,
         env: getEnvWithTexPath(texBinPath),
