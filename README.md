@@ -10,7 +10,7 @@
 </p>
 
 > **Platforms**: macOS / Windows / Linux (VS Code `1.90.0+`)  
-> **UI Language**: English & Simplified Chinese (follows VS Code by default; switch with `中文 / EN` at the bottom of the PDF workspace)<br>
+> **UI Language**: English & Simplified Chinese (follows VS Code by default; switch with `中文 / EN` in the bottom footer)  
 > **Prerequisites**: A local TeX distribution providing `latexmk`, `synctex`, and `latexdiff`  
 > **Workflow**: Mark regions directly on the compiled PDF → SyncTeX maps to source lines → AI rewrites with instructions or skills → review typeset `latexdiff` before/after diffs → accept and apply safely to `.tex`.  
 > **AI Backends**: Vendor-neutral — supports VS Code built-in Language Models (`vscode-lm`), any OpenAI-compatible API (OpenAI / Gemini / DeepSeek / local Ollama, etc.), and local CLI agents.  
@@ -26,11 +26,15 @@ Reading raw LaTeX text diffs makes it hard to judge how an edit actually looks o
 Mark PDF (Box / Text) ──▶ SyncTeX source mapping ──▶ AI revision ──▶ Typeset diff review ──▶ Safe .tex apply
 ```
 
+- **Adaptive PDF-First Workspace**:
+  - **Fit-to-Width & Lazy Scroll Rendering**: Opens scaled to your editor pane width by default (auto-refitting on pane resize), renders visible/nearby pages lazily via `IntersectionObserver`, and preserves your reading position across zooms, layouts, and diff toggles.
+  - **Collapsible, Context-Aware AI Drawer**: Collapse **AI & Notes** for full-width distraction-free reading without losing marks; the drawer expands automatically when you add an annotation or receive revisions, docking **at the bottom** in split view and **on the right** in wide panes (with one-click switching between annotations and revision cards).
+  - **Compact Toolbar & Footer Bar**: Single-row toolbar shrinks to icons on ultra-narrow panes; the **Original / Typeset Diff / Side-by-Side** bar appears only when a diff exists (auto-choosing single-column **Typeset Diff** on narrow panes and **Side-by-Side** on wide panes), paired with a slim bottom footer showing live status, current page (`4 / 8`), and `中文 / EN`.
 - **Box & Text Selection on PDF (`pdf.js`)**:
   - **Box tool**: Drag rectangles over equations, figures, tables, or paragraphs; Texel automatically expands to balanced `\begin{...}...\end{...}` blocks.
   - **Text tool**: Highlight printed words directly on the PDF text layer and click **`+ Mark selection`**; Texel matches the selected words against the source to tighten SyncTeX's line range.
   - **Reverse Jump & Color Groups**: Double-click anywhere on the PDF (or click a mark) to jump straight to the `.tex` line; group marks into 4 colors to revise related regions together.
-- **Typeset Before-and-After Diffs**: Compiles revisions inside a symlinked temporary workspace so your paper directory stays untouched. Switch between **Original**, **Typeset Diff**, and **Side-by-Side** PDF views, or open VS Code's native `.tex` diff on any edit.
+- **Typeset Before-and-After Diffs & Auto TeX Engine**: Compiles in an isolated, symlinked temp workspace with automatic engine detection (`% !TEX program`, or `xelatex` / `lualatex` / `pdflatex` inferred from packages such as `fontspec`, `xeCJK`, or `luatexja`). Switch between **Original**, **Typeset Diff**, and **Side-by-Side** PDF views, open VS Code's native `.tex` diff, or recompile mid-review without losing your pending diff and feedback.
 - **Per-Edit Review & Multi-Round Feedback**: Mark each proposed edit **`✓ Accept`** or **`✗ Reject`**, leave inline comments on edits that need work, and click **`Revise with feedback`** to keep accepted edits while refining the rest.
 - **Drift-Safe Source Application**: Before writing back to `.tex`, each edit is located again in the live editor buffer—so manual edits made during review won't shift lines onto the wrong text. If the original text was changed or removed, Texel stops instead of guessing.
 
@@ -192,8 +196,8 @@ Texel/
 ├── media/
 │   ├── icon.png              # 512×512 extension icon (vector source in icon.svg)
 │   ├── texel-action-*.svg    # Adaptive light/dark editor title bar icons
-│   ├── webview.js            # PDF rendering, Box/Text annotation tools, review UI & state
-│   └── webview.css           # Webview theme styles and pdf.js text layer rules
+│   ├── webview.js            # Adaptive PDF rendering, Box/Text tools, collapsible drawer & review UI
+│   └── webview.css           # Responsive split/wide layout styles & pdf.js text layer rules
 ├── examples/
 │   └── sample.tex            # Demo paper for F5 debugging and integration tests
 ├── .github/workflows/
@@ -224,7 +228,7 @@ Texel/
 - Texel picks the engine for each compile. A `% !TEX program = xelatex` (or `lualatex` / `pdflatex`) line in the root `.tex` file always wins. Without one, Texel uses `xelatex` when the root file or a `.cls` / `.sty` file next to it loads `fontspec`, `xeCJK`, `unicode-math`, `polyglossia`, or `libertinus-otf`; `lualatex` for `luatexja`, `luacode`, or `luaotfload`; and `pdflatex` otherwise.
 - If the PDF shows font settings such as `RawFeature = ...` as body text, the template needs XeLaTeX or LuaLaTeX: add the magic comment above and click **`Compile PDF`** again.
 
-### 6. Known Limitations (v0.1.0)
+### 6. Known Limitations
 - When a single revision modifies multiple `.tex` files, the typeset PDF diff currently previews the first edited file (other files still support **`View .tex Diff`** and apply normally).
 - Applying accepted edits updates each modified file as a single document replace, so Undo (`Cmd+Z` / `Ctrl+Z`) reverts the batch in one step.
 
