@@ -97,9 +97,13 @@ export function loadSkills(workspaceDir?: string): Skill[] {
 }
 
 const RESPONSE_FORMAT = [
-  '\nRespond ONLY with a valid JSON array (no extra prose) matching this schema:',
-  '[{"regionIndex": 1, "proposedSnippet": "<replacement latex code>", "explanation": "<one concise sentence explaining the edit>"}]',
-  'Inside JSON strings write every LaTeX backslash as \\\\ (so \\begin is "\\\\begin") and every line break as \\n.'
+  '\nRespond ONLY with one <edit> block per revised region (no extra prose, no markdown fences):',
+  '<edit region="1">',
+  '<explanation>One concise sentence explaining the edit</explanation>',
+  '<latex>',
+  'replacement LaTeX code verbatim (do NOT escape backslashes or quotes)',
+  '</latex>',
+  '</edit>'
 ].join('\n');
 
 /** The source region an edit was proposed for. */
@@ -181,32 +185,72 @@ export function buildFeedbackPrompt(
     .join('\n');
 }
 
-/** Models often put raw line breaks inside JSON strings, which JSON.parse rejects. */
-const escapeControlChars = (json: string) =>
+/** Models often put raw line breaks or unescaped LaTeX backslashes inside JSON strings. */
+const repairJsonStrings = (json: string) =>
   json.replace(/"(?:[^"\\]|\\[\s\S])*"/g, (str) =>
-    str.replace(/[\u0000-\u001f]/g, (c) => JSON.stringify(c).slice(1, -1))
+    str
+      .replace(/[\u0000-\u001f]/g, (c) => JSON.stringify(c).slice(1, -1))
+      .replace(/\\(?:(["\\/bfnrt]|u[0-9a-fA-F]{4})|([\s\S]))/g, (m, valid, bad) =>
+        valid ? m : `\\\\${bad}`
+      )
   );
 
 function parseJson(text: string): unknown {
   try {
     return JSON.parse(text);
   } catch {
-    return JSON.parse(escapeControlChars(text));
+    return JSON.parse(repairJsonStrings(text));
   }
+}
+
+const toEdit = (source: SourceLocation, proposedSnippet: string, explanation: string): ProposedEdit => ({
+  file: source.file,
+  startLine: source.startLine,
+  endLine: source.endLine,
+  originalSnippet: source.snippet,
+  proposedSnippet,
+  explanation
+});
+
+function parseEditBlocks(raw: string, sources: SourceLocation[]): ProposedEdit[] | null {
+  const edits: ProposedEdit[] = [];
+  const blockRe = /<edit\b[^>]*region=["']?(\d+)["']?[^>]*>([\s\S]*?)<\/edit>/gi;
+  for (const match of raw.matchAll(blockRe)) {
+    const source = sources[Number(match[1]) - 1];
+    const latexMatch = match[2].match(/<latex>([\s\S]*?)<\/latex>/i);
+    if (!source || !latexMatch) {
+      continue;
+    }
+    let latex = latexMatch[1].replace(/^\r?\n/, '').replace(/\r?\n$/, '');
+    const innerFence = latex.match(/^```(?:latex|tex)?\r?\n([\s\S]*?)\r?\n```$/i);
+    if (innerFence) {
+      latex = innerFence[1];
+    }
+    const expMatch = match[2].match(/<explanation>([\s\S]*?)<\/explanation>/i);
+    const explanation = expMatch?.[1].trim() || 'AI revision applied.';
+    edits.push(toEdit(source, latex, explanation));
+  }
+  if (edits.length > 0) {
+    return edits;
+  }
+  if (/<edit\b/i.test(raw)) {
+    throw new Error(
+      'AI response was truncated or incomplete inside <edit>. Try selecting a smaller region or running again.'
+    );
+  }
+  return null;
 }
 
 export function parseAiResponse(raw: string, sources: SourceLocation[]): ProposedEdit[] {
   const trimmed = raw.trim();
+  const blockEdits = parseEditBlocks(trimmed, sources);
+  if (blockEdits) {
+    return blockEdits;
+  }
+
   const fencedMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
   const candidate = fencedMatch ? fencedMatch[1].trim() : trimmed;
-  const toEdit = (source: SourceLocation, proposedSnippet: string, explanation: string): ProposedEdit => ({
-    file: source.file,
-    startLine: source.startLine,
-    endLine: source.endLine,
-    originalSnippet: source.snippet,
-    proposedSnippet,
-    explanation
-  });
+  let jsonErr = '';
 
   const firstBracket = candidate.indexOf('[');
   const lastBracket = candidate.lastIndexOf(']');
@@ -214,8 +258,8 @@ export function parseAiResponse(raw: string, sources: SourceLocation[]): Propose
     let parsed: unknown;
     try {
       parsed = parseJson(candidate.slice(firstBracket, lastBracket + 1));
-    } catch {
-      // Fall through to single-region fallback below
+    } catch (err) {
+      jsonErr = err instanceof Error ? err.message : String(err);
     }
     if (Array.isArray(parsed)) {
       const edits: ProposedEdit[] = [];
@@ -248,7 +292,9 @@ export function parseAiResponse(raw: string, sources: SourceLocation[]): Propose
     return [toEdit(sources[0], latexMatch ? latexMatch[1] : trimmed, 'AI revision returned as raw LaTeX.')];
   }
 
-  throw new Error(`Could not parse AI revision output as JSON:\n${trimmed.slice(0, 400)}`);
+  const detail = jsonErr ? ` (${jsonErr})` : '';
+  const preview = trimmed.length > 400 ? `${trimmed.slice(0, 200)}\n...\n${trimmed.slice(-200)}` : trimmed;
+  throw new Error(`Could not parse AI revision output${detail}:\n${preview}`);
 }
 
 async function callOpenAiCompatible(prompt: string, config: AiProviderConfig): Promise<string> {
@@ -280,9 +326,15 @@ async function callOpenAiCompatible(prompt: string, config: AiProviderConfig): P
   }
 
   const data = (await response.json()) as {
-    choices?: Array<{ message?: { content?: string } }>;
+    choices?: Array<{ finish_reason?: string | null; message?: { content?: string } }>;
   };
-  const content = data.choices?.[0]?.message?.content;
+  const choice = data.choices?.[0];
+  if (choice?.finish_reason === 'length') {
+    throw new Error(
+      'AI response was truncated by the model output token limit. Select a smaller region or raise the model max tokens.'
+    );
+  }
+  const content = choice?.message?.content;
   if (!content) {
     throw new Error('AI API returned an empty response.');
   }

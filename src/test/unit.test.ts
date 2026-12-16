@@ -213,6 +213,41 @@ describe('prompts and parseAiResponse', () => {
     const raw = '[{"regionIndex": 1, "proposedSnippet": "\\begin{equation}", "explanation": "e"}]';
     assert.throws(() => parseAiResponse(raw, [equation]), /lost LaTeX backslashes/);
   });
+
+  it('parses raw <edit> blocks verbatim without JSON escaping', () => {
+    const body = '\\begin{theorem}[L-光滑引理]\n设 $\\|\\nabla F(x)\\|_2 \\leq L$, 称为 "L-smooth".\n\\end{theorem}';
+    const raw = [
+      `<edit region="1">\n<explanation>Fixed title typo.</explanation>\n<latex>\n${body}\n</latex>\n</edit>`,
+      '<edit region="2">\n<explanation>Aligned symbol.</explanation>\n<latex>\n$\\theta_t$\n</latex>\n</edit>'
+    ].join('\n');
+    const edits = parseAiResponse(raw, [equation, { ...equation, startLine: 20, endLine: 22 }]);
+    assert.equal(edits.length, 2);
+    assert.equal(edits[0].proposedSnippet, body);
+    assert.equal(edits[0].explanation, 'Fixed title typo.');
+    assert.equal(edits[1].proposedSnippet, '$\\theta_t$');
+    assert.equal(edits[1].startLine, 20);
+  });
+
+  it('unwraps markdown fences inside <latex> and rejects truncated <edit> blocks', () => {
+    const fenced = '<edit region="1"><latex>\n```latex\nE = mc^2\n```\n</latex></edit>';
+    assert.equal(parseAiResponse(fenced, [equation])[0].proposedSnippet, 'E = mc^2');
+    assert.throws(
+      () => parseAiResponse('<edit region="1"><latex>\n\\begin{equation}', [equation]),
+      /truncated or incomplete/
+    );
+  });
+
+  it('repairs lone LaTeX backslashes inside JSON fallback while keeping valid escapes', () => {
+    const raw = '[{"regionIndex": 1, "proposedSnippet": "\\\\begin{equation}\\n\\|x\\| + \\sum \\mathcal{B}_t\\label{eq:1}\\n\\\\end{equation}", "explanation": "e"}]';
+    const [edit] = parseAiResponse(raw, [equation]);
+    assert.equal(edit.proposedSnippet, '\\begin{equation}\n\\|x\\| + \\sum \\mathcal{B}_t\\label{eq:1}\n\\end{equation}');
+  });
+
+  it('includes parse error details and reply tail when JSON parsing fails', () => {
+    const padding = 'x'.repeat(400);
+    const bad = `[{"regionIndex": 1, "proposedSnippet": "${padding} "quote" TAIL_MARKER"}]`;
+    assert.throws(() => parseAiResponse(bad, [equation]), /Could not parse AI revision output \(.*\):[\s\S]*\.\.\.[\s\S]*TAIL_MARKER/);
+  });
 });
 
 describe('summarizeTexErrors', () => {
