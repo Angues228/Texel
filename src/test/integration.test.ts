@@ -88,7 +88,7 @@ describe('TeX pipeline', { skip }, () => {
     }
   });
 
-  it('keeps a broken revision and a failed build away from the original build output', async () => {
+  it('keeps a broken revision and a failed build away from the original build output', { skip: !has('xelatex', ['--version']) && 'xelatex not installed' }, async () => {
     const xe = path.join(dir, 'xe.tex');
     fs.writeFileSync(xe, '% !TEX program = xelatex\n\\documentclass{article}\n\\begin{document}\nhello\n\\end{document}\n');
     const { pdfPath } = await compileLatex(xe, TEX_BIN);

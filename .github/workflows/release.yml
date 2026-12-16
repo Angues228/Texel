@@ -27,7 +27,7 @@ jobs:
       - name: Install TeX (latexmk, synctex, latexdiff)
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends latexmk texlive-latex-base texlive-latex-recommended texlive-plain-generic latexdiff
+          sudo apt-get install -y --no-install-recommends latexmk texlive-latex-base texlive-latex-recommended texlive-plain-generic texlive-xetex latexdiff
       - run: npm ci
       - name: Integration tests
         run: npm run test:integration
