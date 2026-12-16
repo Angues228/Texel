@@ -16,7 +16,9 @@ import {
   applySnippetReplacement,
   detectEngine,
   getEnvWithTexPath,
-  relocateSnippet
+  mirrorWorkspaceForTarget,
+  relocateSnippet,
+  summarizeTexErrors
 } from '../compiler';
 import {
   BUILTIN_SKILL_LABELS_ZH,
@@ -195,6 +197,49 @@ describe('prompts and parseAiResponse', () => {
   it('accepts raw LaTeX for a single region and rejects junk for several', () => {
     assert.equal(parseAiResponse('```latex\nE = mc^2\n```', [equation])[0].proposedSnippet, 'E = mc^2');
     assert.throws(() => parseAiResponse('no json here', [equation, equation]), /Could not parse/);
+  });
+
+  it('repairs raw line breaks inside JSON strings', () => {
+    const raw = '[{"regionIndex": 1, "proposedSnippet": "\\\\begin{equation}\nx\n\\\\end{equation}", "explanation": "e"}]';
+    assert.equal(parseAiResponse(raw, [equation])[0].proposedSnippet, '\\begin{equation}\nx\n\\end{equation}');
+  });
+
+  it('never turns JSON that fails to parse into LaTeX source', () => {
+    assert.throws(() => parseAiResponse('[{"regionIndex": 1, "proposedSnippet": "x"', [equation]), /Could not parse/);
+    assert.throws(() => parseAiResponse('[{"regionIndex": 9, "proposedSnippet": "x"}]', [equation]), /Could not parse/);
+  });
+
+  it('rejects replies whose single backslashes turned into control characters', () => {
+    const raw = '[{"regionIndex": 1, "proposedSnippet": "\\begin{equation}", "explanation": "e"}]';
+    assert.throws(() => parseAiResponse(raw, [equation]), /lost LaTeX backslashes/);
+  });
+});
+
+describe('summarizeTexErrors', () => {
+  it('keeps the TeX errors and drops the warning list latexmk appends', () => {
+    const stdout = './a.tex:4: Undefined control sequence.\nl.4 \\oops\nLatexmk: Errors, so I did not complete making targets';
+    const stderr = 'Latexmk: ====Problematic refs\n  Missing character: There is no x';
+    assert.equal(summarizeTexErrors(stdout, stderr), './a.tex:4: Undefined control sequence.\nl.4 \\oops');
+    assert.equal(summarizeTexErrors('! Missing $ inserted.\nl.9 x', ''), '! Missing $ inserted.\nl.9 x');
+    assert.equal(summarizeTexErrors('plain output', 'tail'), 'plain output\ntail');
+  });
+});
+
+describe('mirrorWorkspaceForTarget', () => {
+  it('never links build output into the temp copy, but links sources and figures', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'texel-mirror-src-'));
+    const dest = fs.mkdtempSync(path.join(os.tmpdir(), 'texel-mirror-dst-'));
+    try {
+      for (const name of ['main.tex', 'fig.pdf', 'refs.bib', 'main.pdf', 'main.xdv', 'main.bbl', 'main.bcf', 'main.run.xml', 'main.synctex.gz']) {
+        fs.writeFileSync(path.join(root, name), '');
+      }
+      mirrorWorkspaceForTarget(root, dest, ['main.tex'], 'main.pdf');
+      assert.deepEqual(fs.readdirSync(dest).sort(), ['fig.pdf', 'refs.bib']);
+      assert.ok(fs.lstatSync(path.join(dest, 'fig.pdf')).isSymbolicLink());
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+      fs.rmSync(dest, { recursive: true, force: true });
+    }
   });
 });
 

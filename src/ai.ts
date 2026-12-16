@@ -98,7 +98,8 @@ export function loadSkills(workspaceDir?: string): Skill[] {
 
 const RESPONSE_FORMAT = [
   '\nRespond ONLY with a valid JSON array (no extra prose) matching this schema:',
-  '[{"regionIndex": 1, "proposedSnippet": "<replacement latex code>", "explanation": "<one concise sentence explaining the edit>"}]'
+  '[{"regionIndex": 1, "proposedSnippet": "<replacement latex code>", "explanation": "<one concise sentence explaining the edit>"}]',
+  'Inside JSON strings write every LaTeX backslash as \\\\ (so \\begin is "\\\\begin") and every line break as \\n.'
 ].join('\n');
 
 /** The source region an edit was proposed for. */
@@ -180,6 +181,20 @@ export function buildFeedbackPrompt(
     .join('\n');
 }
 
+/** Models often put raw line breaks inside JSON strings, which JSON.parse rejects. */
+const escapeControlChars = (json: string) =>
+  json.replace(/"(?:[^"\\]|\\[\s\S])*"/g, (str) =>
+    str.replace(/[\u0000-\u001f]/g, (c) => JSON.stringify(c).slice(1, -1))
+  );
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return JSON.parse(escapeControlChars(text));
+  }
+}
+
 export function parseAiResponse(raw: string, sources: SourceLocation[]): ProposedEdit[] {
   const trimmed = raw.trim();
   const fencedMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
@@ -196,32 +211,39 @@ export function parseAiResponse(raw: string, sources: SourceLocation[]): Propose
   const firstBracket = candidate.indexOf('[');
   const lastBracket = candidate.lastIndexOf(']');
   if (firstBracket !== -1 && lastBracket > firstBracket) {
+    let parsed: unknown;
     try {
-      const parsed = JSON.parse(candidate.slice(firstBracket, lastBracket + 1));
-      if (Array.isArray(parsed)) {
-        const edits: ProposedEdit[] = [];
-        for (const item of parsed) {
-          const source = sources[Number(item.regionIndex ?? 1) - 1];
-          if (!source || typeof item.proposedSnippet !== 'string') {
-            continue;
-          }
-          const explanation =
-            typeof item.explanation === 'string' && item.explanation.trim()
-              ? item.explanation.trim()
-              : 'AI revision applied.';
-          edits.push(toEdit(source, item.proposedSnippet, explanation));
-        }
-        if (edits.length > 0) {
-          return edits;
-        }
-      }
+      parsed = parseJson(candidate.slice(firstBracket, lastBracket + 1));
     } catch {
       // Fall through to single-region fallback below
     }
+    if (Array.isArray(parsed)) {
+      const edits: ProposedEdit[] = [];
+      for (const item of parsed) {
+        const source = sources[Number(item.regionIndex ?? 1) - 1];
+        if (!source || typeof item.proposedSnippet !== 'string') {
+          continue;
+        }
+        // \b and \f in the text mean the model wrote \begin or \frac with a single backslash.
+        if (/[\x08\x0c]/.test(item.proposedSnippet)) {
+          throw new Error('The AI reply lost LaTeX backslashes (unescaped \\begin or \\frac). Please run it again.');
+        }
+        const explanation =
+          typeof item.explanation === 'string' && item.explanation.trim()
+            ? item.explanation.trim()
+            : 'AI revision applied.';
+        edits.push(toEdit(source, item.proposedSnippet, explanation));
+      }
+      if (edits.length > 0) {
+        return edits;
+      }
+    }
   }
 
-  // Fallback for models/CLI tools returning plain LaTeX for a single selected region
-  if (sources.length === 1 && candidate.length > 0) {
+  // Fallback for models/CLI tools returning plain LaTeX for a single selected region.
+  // JSON-looking output that failed to parse must never be compiled as LaTeX.
+  const looksLikeJson = /^[[{]/.test(candidate) || /"proposedSnippet"\s*:/.test(trimmed);
+  if (sources.length === 1 && candidate.length > 0 && !looksLikeJson) {
     const latexMatch = trimmed.match(/```(?:latex|tex)?\s*([\s\S]*?)\s*```/i);
     return [toEdit(sources[0], latexMatch ? latexMatch[1] : trimmed, 'AI revision returned as raw LaTeX.')];
   }

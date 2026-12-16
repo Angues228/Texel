@@ -53,6 +53,20 @@ export function detectEngine(texPath: string): TexEngine {
   return NEEDS_XETEX_OR_LUATEX_RE.test(code) ? 'xelatex' : 'pdflatex';
 }
 
+/**
+ * The lines that explain a failed run. latexmk prints the TeX errors (`file:line: msg` or
+ * `! msg`) on stdout but ends stderr with a long "missing character" warning list that would
+ * otherwise fill the tail; fall back to the raw tail only when no error line is found.
+ */
+export function summarizeTexErrors(stdout: string, stderr = ''): string {
+  const lines = stdout.split(/\r?\n/);
+  const errors = lines.flatMap((line, i) =>
+    /^(! |\S[^:]*:\d+: )/.test(line) ? [line, ...(lines[i + 1]?.startsWith('l.') ? [lines[i + 1]] : [])] : []
+  );
+  const picked = errors.length ? errors.slice(0, 12) : (stdout + '\n' + stderr).trim().split('\n').slice(-25);
+  return picked.join('\n');
+}
+
 export async function compileLatex(
   texPath: string,
   texBinPath?: string
@@ -62,6 +76,8 @@ export async function compileLatex(
   const baseName = path.basename(absTex);
   const pdfPath = absTex.replace(/\.tex$/i, '.pdf');
   const engineFlag = LATEXMK_ENGINE_FLAG[detectEngine(absTex)];
+  const pdfStamp = () => (fs.existsSync(pdfPath) ? fs.statSync(pdfPath).mtimeMs : 0);
+  const stampBefore = pdfStamp();
 
   let stdout = '';
   let stderr = '';
@@ -81,9 +97,9 @@ export async function compileLatex(
     const execErr = err as { stdout?: string; stderr?: string; message?: string };
     stdout = execErr.stdout || '';
     stderr = execErr.stderr || '';
-    if (!fs.existsSync(pdfPath)) {
-      const tail = (stdout + '\n' + stderr).trim().split('\n').slice(-25).join('\n');
-      throw new Error(`LaTeX compilation failed for ${baseName}:\n${tail || execErr.message}`);
+    // A PDF left over from an earlier build is not the result of this run.
+    if (pdfStamp() === stampBefore) {
+      throw new Error(`LaTeX compilation failed for ${baseName}:\n${summarizeTexErrors(stdout, stderr) || execErr.message}`);
     }
   }
 
@@ -165,13 +181,16 @@ export function applyEdits(
   );
 }
 
-const BUILD_ARTIFACT_RE = /\.(aux|log|fls|fdb_latexmk|out|toc|synctex\.gz)$/i;
+// Everything a TeX run writes next to the root file. Symlinking one of these would let the
+// temp-dir build overwrite the user's original (e.g. a .xdv that latexmk later turns into the PDF).
+const BUILD_ARTIFACT_RE =
+  /(\.(aux|log|fls|fdb_latexmk|out|toc|lof|lot|xdv|dvi|bbl|blg|bcf|run\.xml|nav|snm|vrb|idx|ilg|ind|synctex(\.gz)?)|-blx\.bib)$/i;
 
 /**
  * Mirrors rootDir into destDir using symlinks, except along the relative path to targetTexPath
  * where real directories are created so targetTexPath can be written independently.
  */
-function mirrorWorkspaceForTarget(
+export function mirrorWorkspaceForTarget(
   srcDir: string,
   destDir: string,
   relTargetSegments: string[],
@@ -184,7 +203,6 @@ function mirrorWorkspaceForTarget(
   for (const entry of entries) {
     const srcEntry = path.join(srcDir, entry.name);
     const destEntry = path.join(destDir, entry.name);
-    // Symlinked build artifacts would let latexmk in the temp dir overwrite the user's originals.
     if (BUILD_ARTIFACT_RE.test(entry.name) || entry.name === rootPdfName) {
       continue;
     }
@@ -223,21 +241,24 @@ export async function buildTypesetDiff(params: {
 
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'texel-diff-'));
   const relSegments = relTarget.split(path.sep).filter(Boolean);
-  mirrorWorkspaceForTarget(
-    rootDir,
-    workDir,
-    relSegments,
-    path.basename(rootAbs).replace(/\.tex$/i, '.pdf')
-  );
+  const rootPdfName = path.basename(rootAbs).replace(/\.tex$/i, '.pdf');
+  mirrorWorkspaceForTarget(rootDir, workDir, relSegments, rootPdfName);
 
   const workRootTex = path.join(workDir, path.basename(rootAbs));
   const workTargetTex = path.join(workDir, relTarget);
   const afterTargetSnapshot = path.join(workDir, '__after_target.tex');
   const afterPdfSnapshot = path.join(workDir, '__after.pdf');
 
-  fs.writeFileSync(afterTargetSnapshot, params.proposedTargetContent, 'utf8');
-  fs.writeFileSync(workTargetTex, params.proposedTargetContent, 'utf8');
-  const afterResult = await compileLatex(workRootTex, params.texBinPath);
+  let afterResult: { pdfPath: string };
+  try {
+    fs.writeFileSync(afterTargetSnapshot, params.proposedTargetContent, 'utf8');
+    fs.writeFileSync(workTargetTex, params.proposedTargetContent, 'utf8');
+    afterResult = await compileLatex(workRootTex, params.texBinPath);
+  } catch (err) {
+    // The caller only learns workDir on success, so a failed build must clean up after itself.
+    fs.rmSync(workDir, { recursive: true, force: true });
+    throw err;
+  }
   fs.copyFileSync(afterResult.pdfPath, afterPdfSnapshot);
 
   let diffPdfPath = afterPdfSnapshot;
@@ -255,10 +276,9 @@ export async function buildTypesetDiff(params: {
     );
 
     // Clean build artifacts before compiling diff so latexmk sees fresh source
-    for (const ext of ['.aux', '.fls', '.fdb_latexmk', '.pdf', '.log']) {
-      const candidate = workRootTex.replace(/\.tex$/i, ext);
-      if (fs.existsSync(candidate)) {
-        fs.unlinkSync(candidate);
+    for (const name of fs.readdirSync(workDir)) {
+      if (BUILD_ARTIFACT_RE.test(name) || name === rootPdfName) {
+        fs.rmSync(path.join(workDir, name), { force: true });
       }
     }
 

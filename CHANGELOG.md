@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+- A revision compiled in the temporary copy can no longer overwrite the original's build output: XeLaTeX/LuaLaTeX `.xdv`/`.dvi`, BibTeX/Biber (`.bbl`, `.blg`, `.bcf`, `.run.xml`), Beamer, and index files are no longer symlinked into it. Previously a broken XeLaTeX revision could corrupt `<name>.xdv`, and the next **Compile PDF** turned it into a garbled PDF.
+- **Compile PDF** now reports a failed build instead of silently showing the previous PDF, and the error lists the TeX error lines (`file:line: message`) rather than the trailing missing-character warnings. A failed temporary build no longer leaves its folder behind.
+- AI replies that are not valid JSON are never compiled as LaTeX: raw line breaks inside JSON strings are repaired, other malformed JSON is reported as a parse error, and replies whose LaTeX backslashes were lost (`\begin` read as a backspace) are rejected with a clear message. The prompt now asks for escaped backslashes and `\n`.
+
 ## [0.1.2] - 2026-12-15
 - Adaptive PDF-first workspace layout: fit-to-width rendering by default with pane-resize refitting, viewport-lazy page rasterization, and scroll-position preservation across zoom, layout, and diff transitions.
 - Collapsible, responsive **AI & Notes** drawer that expands automatically on annotation or revision, docking at the bottom in narrow split panes and on the right in wide panes, with composer/review view switching.

@@ -87,4 +87,29 @@ describe('TeX pipeline', { skip }, () => {
       fs.rmSync(diff.workDir, { recursive: true, force: true });
     }
   });
+
+  it('keeps a broken revision and a failed build away from the original build output', async () => {
+    const xe = path.join(dir, 'xe.tex');
+    fs.writeFileSync(xe, '% !TEX program = xelatex\n\\documentclass{article}\n\\begin{document}\nhello\n\\end{document}\n');
+    const { pdfPath } = await compileLatex(xe, TEX_BIN);
+    const outputs = ['xe.xdv', 'xe.pdf'].map((n) => path.join(dir, n));
+    const before = outputs.map((f) => fs.readFileSync(f));
+
+    // The revision breaks the build inside the temp copy; its .xdv/.pdf must not be the original's.
+    await assert.rejects(
+      buildTypesetDiff({
+        rootTexPath: xe,
+        targetTexPath: xe,
+        proposedTargetContent: '\\documentclass{article}\n\\begin{document}\n\\oops\n\\end{document}\n',
+        texBinPath: TEX_BIN
+      }),
+      /xe\.tex:3: Undefined control sequence/
+    );
+    assert.deepEqual(outputs.map((f) => fs.readFileSync(f)), before);
+
+    // Same for the user's own broken source: the stale PDF must not be reported as a success.
+    fs.writeFileSync(xe, '% !TEX program = xelatex\n\\documentclass{article}\n\\begin{document}\n\\oops\n\\end{document}\n');
+    await assert.rejects(compileLatex(xe, TEX_BIN), /xe\.tex:4: Undefined control sequence/);
+    assert.ok(fs.existsSync(pdfPath));
+  });
 });
