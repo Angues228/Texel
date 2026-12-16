@@ -112,4 +112,33 @@ describe('TeX pipeline', { skip }, () => {
     await assert.rejects(compileLatex(xe, TEX_BIN), /xe\.tex:4: Undefined control sequence/);
     assert.ok(fs.existsSync(pdfPath));
   });
+
+  it('keeps subdir .aux files isolated when building diffs for \\include chapters', async () => {
+    const proj = path.join(dir, 'multi');
+    const chDir = path.join(proj, 'chapters');
+    fs.mkdirSync(chDir, { recursive: true });
+    const main = path.join(proj, 'main.tex');
+    const ch1 = path.join(chDir, 'ch1.tex');
+    const ch2 = path.join(chDir, 'ch2.tex');
+    fs.writeFileSync(main, '\\documentclass{article}\n\\begin{document}\n\\include{chapters/ch1}\n\\include{chapters/ch2}\n\\end{document}\n');
+    fs.writeFileSync(ch1, '\\section{One}\\label{sec:one}\nAlpha.\n');
+    fs.writeFileSync(ch2, '\\section{Two}\\label{sec:two}\nSee Section~\\ref{sec:one}.\n');
+
+    await compileLatex(main, TEX_BIN);
+    const auxFiles = [path.join(chDir, 'ch1.aux'), path.join(chDir, 'ch2.aux')];
+    const beforeAux = auxFiles.map((f) => fs.readFileSync(f, 'utf8'));
+
+    const diff = await buildTypesetDiff({
+      rootTexPath: main,
+      targetTexPath: ch1,
+      proposedTargetContent: '\\section{One Revised}\\label{sec:one-new}\nBeta.\n',
+      texBinPath: TEX_BIN
+    });
+    try {
+      assert.ok(fs.statSync(diff.diffPdfPath).size > 1000);
+      assert.deepEqual(auxFiles.map((f) => fs.readFileSync(f, 'utf8')), beforeAux);
+    } finally {
+      fs.rmSync(diff.workDir, { recursive: true, force: true });
+    }
+  });
 });

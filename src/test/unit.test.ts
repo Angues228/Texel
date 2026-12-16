@@ -226,16 +226,26 @@ describe('summarizeTexErrors', () => {
 });
 
 describe('mirrorWorkspaceForTarget', () => {
-  it('never links build output into the temp copy, but links sources and figures', () => {
+  it('never links build output into the temp copy, and isolates subdirectories', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'texel-mirror-src-'));
     const dest = fs.mkdtempSync(path.join(os.tmpdir(), 'texel-mirror-dst-'));
     try {
       for (const name of ['main.tex', 'fig.pdf', 'refs.bib', 'main.pdf', 'main.xdv', 'main.bbl', 'main.bcf', 'main.run.xml', 'main.synctex.gz']) {
         fs.writeFileSync(path.join(root, name), '');
       }
-      mirrorWorkspaceForTarget(root, dest, ['main.tex'], 'main.pdf');
-      assert.deepEqual(fs.readdirSync(dest).sort(), ['fig.pdf', 'refs.bib']);
+      for (const rel of ['chapters/ch1.tex', 'chapters/ch1.aux', 'chapters/ch2.tex', 'chapters/ch2.aux', 'figures/main.pdf', '.git/HEAD']) {
+        const full = path.join(root, rel);
+        fs.mkdirSync(path.dirname(full), { recursive: true });
+        fs.writeFileSync(full, '');
+      }
+      mirrorWorkspaceForTarget(root, dest, ['chapters', 'ch1.tex'], 'main.pdf');
+      assert.deepEqual(fs.readdirSync(dest).sort(), ['chapters', 'fig.pdf', 'figures', 'main.tex', 'refs.bib']);
       assert.ok(fs.lstatSync(path.join(dest, 'fig.pdf')).isSymbolicLink());
+      assert.ok(!fs.lstatSync(path.join(dest, 'chapters')).isSymbolicLink());
+      assert.ok(!fs.lstatSync(path.join(dest, 'figures')).isSymbolicLink());
+      assert.deepEqual(fs.readdirSync(path.join(dest, 'chapters')), ['ch2.tex']);
+      assert.ok(fs.lstatSync(path.join(dest, 'chapters', 'ch2.tex')).isSymbolicLink());
+      assert.deepEqual(fs.readdirSync(path.join(dest, 'figures')), ['main.pdf']);
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
       fs.rmSync(dest, { recursive: true, force: true });

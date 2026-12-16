@@ -186,35 +186,52 @@ export function applyEdits(
 const BUILD_ARTIFACT_RE =
   /(\.(aux|log|fls|fdb_latexmk|out|toc|lof|lot|xdv|dvi|bbl|blg|bcf|run\.xml|nav|snm|vrb|idx|ilg|ind|synctex(\.gz)?)|-blx\.bib)$/i;
 
+const SKIP_MIRROR_DIRS = new Set(['.git', 'node_modules', '.vscode', '.texel']);
+
 /**
- * Mirrors rootDir into destDir using symlinks, except along the relative path to targetTexPath
- * where real directories are created so targetTexPath can be written independently.
+ * Mirrors rootDir into destDir using real subdirectories and file-level symlinks, skipping
+ * build artifacts and targetTexPath so temp-dir compiles (including `\include` chapters)
+ * never write back into the original project.
  */
 export function mirrorWorkspaceForTarget(
   srcDir: string,
   destDir: string,
   relTargetSegments: string[],
-  rootPdfName: string
+  rootPdfName?: string
 ): void {
   fs.mkdirSync(destDir, { recursive: true });
-  const entries = fs.readdirSync(srcDir, { withFileTypes: true });
   const [head, ...rest] = relTargetSegments;
 
-  for (const entry of entries) {
+  for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
     const srcEntry = path.join(srcDir, entry.name);
     const destEntry = path.join(destDir, entry.name);
-    if (BUILD_ARTIFACT_RE.test(entry.name) || entry.name === rootPdfName) {
+    if (entry.isDirectory()) {
+      if (SKIP_MIRROR_DIRS.has(entry.name) && entry.name !== head) {
+        continue;
+      }
+      mirrorWorkspaceForTarget(srcEntry, destEntry, entry.name === head ? rest : []);
       continue;
     }
-    if (entry.name === head) {
-      if (rest.length > 0 && entry.isDirectory()) {
-        mirrorWorkspaceForTarget(srcEntry, destEntry, rest, rootPdfName);
-      }
-      // If rest.length === 0, this is the target .tex file itself; caller writes it directly.
+    if (
+      BUILD_ARTIFACT_RE.test(entry.name) ||
+      entry.name === rootPdfName ||
+      (entry.name === head && rest.length === 0)
+    ) {
       continue;
     }
     if (!fs.existsSync(destEntry)) {
       fs.symlinkSync(srcEntry, destEntry);
+    }
+  }
+}
+
+function cleanBuildArtifacts(dir: string, rootPdfName?: string): void {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      cleanBuildArtifacts(full);
+    } else if (BUILD_ARTIFACT_RE.test(entry.name) || entry.name === rootPdfName) {
+      fs.rmSync(full, { force: true });
     }
   }
 }
@@ -276,11 +293,7 @@ export async function buildTypesetDiff(params: {
     );
 
     // Clean build artifacts before compiling diff so latexmk sees fresh source
-    for (const name of fs.readdirSync(workDir)) {
-      if (BUILD_ARTIFACT_RE.test(name) || name === rootPdfName) {
-        fs.rmSync(path.join(workDir, name), { force: true });
-      }
-    }
+    cleanBuildArtifacts(workDir, rootPdfName);
 
     fs.writeFileSync(workTargetTex, diffTex, 'utf8');
     const diffResult = await compileLatex(workRootTex, params.texBinPath);
