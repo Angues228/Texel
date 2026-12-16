@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## 0.1.4 - 2026-12-16
 - **No-escape AI output**: Switched AI revisions from JSON strings to raw `<edit>` blocks so LaTeX backslashes (`\begin`, `\frac`, `\|`, `\\`) and quotes never need escaping. Kept JSON parsing as a fallback with automatic backslash repair and clearer truncation/parse errors.
 
 ## 0.1.3 - 2026-12-16
