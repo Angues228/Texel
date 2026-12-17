@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+- **Auto-fix AI syntax slips**: When an AI revision fails to compile (for example, putting `$` inside `\begin{equation}`), Texel now feeds the exact TeX error back to the model once to fix it automatically before showing an error.
+- **Better TeX error context & Chinese clarity**: Compile errors now include the offending `l.<line>` source line even across multi-line TeX diagnostics, and the **Clarity** skill keeps your document's language instead of forcing English.
+
 ## 0.1.4 - 2026-12-16
 - **No-escape AI output**: Switched AI revisions from JSON strings to raw `<edit>` blocks so LaTeX backslashes (`\begin`, `\frac`, `\|`, `\\`) and quotes never need escaping. Kept JSON parsing as a fallback with automatic backslash repair and clearer truncation/parse errors.
 

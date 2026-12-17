@@ -373,7 +373,7 @@ class TexelWorkspacePanel {
     return warnings.length ? `\nLaTeX warnings from the last compile:\n${warnings.join('\n')}` : '';
   }
 
-  /** Asks the configured model for edits, then previews their typeset diff. */
+  /** Asks the configured model for edits, then previews their typeset diff (auto-repairing compile errors once). */
   private async reviseWithAi(
     status: string,
     color: string,
@@ -381,9 +381,36 @@ class TexelWorkspacePanel {
   ): Promise<void> {
     this.requireTrust(this.hostText().actionAi);
     const { ai } = await this.getConfig();
+    const vscodeLm: LmRunner = (prompt) => this.runVscodeLm(prompt, ai.model);
     this.post({ type: 'status', text: status, busy: true });
-    const edits = await generate(ai, (prompt) => this.runVscodeLm(prompt, ai.model));
-    await this.previewEdits(edits, color);
+    const edits = await generate(ai, vscodeLm);
+    try {
+      await this.previewEdits(edits, color);
+    } catch (err) {
+      if (!(err instanceof Error && err.message.startsWith('LaTeX compilation failed'))) {
+        throw err;
+      }
+      const accepted = edits.filter((e) => e.decision === 'accept');
+      const toRepair = edits.filter((e) => e.decision !== 'accept');
+      if (toRepair.length === 0) {
+        throw new Error(formatMessage(this.hostText().aiCompileFailed, { error: err.message }));
+      }
+      this.post({ type: 'status', text: this.hostText().fixingCompileError, busy: true });
+      const comment = [
+        'Your revised LaTeX failed to compile:',
+        err.message,
+        'Fix the LaTeX syntax error (never put $ or $$ inside equation/align environments, keep all $ and {} balanced) while keeping the requested edit.'
+      ].join('\n');
+      const repaired = await reviseWithFeedback(
+        { items: toRepair.map((edit) => ({ edit, comment })), instruction: '', providerConfig: ai },
+        vscodeLm
+      );
+      try {
+        await this.previewEdits([...accepted, ...repaired], color);
+      } catch (retryErr) {
+        throw new Error(formatMessage(this.hostText().aiCompileFailed, { error: errorText(retryErr) }));
+      }
+    }
   }
 
   private async runRevision(msg: Extract<WebviewMessage, { type: 'runRevision' }>): Promise<void> {

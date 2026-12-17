@@ -60,9 +60,23 @@ export function detectEngine(texPath: string): TexEngine {
  */
 export function summarizeTexErrors(stdout: string, stderr = ''): string {
   const lines = stdout.split(/\r?\n/);
-  const errors = lines.flatMap((line, i) =>
-    /^(! |\S[^:]*:\d+: )/.test(line) ? [line, ...(lines[i + 1]?.startsWith('l.') ? [lines[i + 1]] : [])] : []
-  );
+  const isErrorLine = (line: string) => /^(! |\S[^:]*:\d+: )/.test(line);
+  const errors: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (!isErrorLine(lines[i])) {
+      continue;
+    }
+    errors.push(lines[i]);
+    for (let j = i + 1; j < Math.min(lines.length, i + 6); j++) {
+      if (isErrorLine(lines[j])) {
+        break;
+      }
+      if (/^l\.\d+ /.test(lines[j])) {
+        errors.push(lines[j]);
+        break;
+      }
+    }
+  }
   const picked = errors.length ? errors.slice(0, 12) : (stdout + '\n' + stderr).trim().split('\n').slice(-25);
   return picked.join('\n');
 }

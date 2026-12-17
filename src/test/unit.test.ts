@@ -177,6 +177,8 @@ describe('prompts and parseAiResponse', () => {
     assert.ok(prompt.includes(BUILTIN_SKILLS[0].prompt));
     assert.ok(prompt.includes('Annotation note: tighten this'));
     assert.ok(prompt.includes('Author instruction: Use the full relation'));
+    assert.ok(prompt.includes('never put $ or $$ inside display math'));
+    assert.ok(!BUILTIN_SKILLS.find((s) => s.id === 'clarity')?.prompt.includes('English'));
   });
 
   it('builds a feedback prompt with the comment and original text', () => {
@@ -257,6 +259,17 @@ describe('summarizeTexErrors', () => {
     assert.equal(summarizeTexErrors(stdout, stderr), './a.tex:4: Undefined control sequence.\nl.4 \\oops');
     assert.equal(summarizeTexErrors('! Missing $ inserted.\nl.9 x', ''), '! Missing $ inserted.\nl.9 x');
     assert.equal(summarizeTexErrors('plain output', 'tail'), 'plain output\ntail');
+
+    const multiline = [
+      './sample-zh.tex:74: Display math should end with $$.',
+      '<to be read again> ',
+      '                   $',
+      'l.74 $F(\\theta_{t+1})'
+    ].join('\n');
+    assert.equal(
+      summarizeTexErrors(multiline, ''),
+      './sample-zh.tex:74: Display math should end with $$.\nl.74 $F(\\theta_{t+1})'
+    );
   });
 });
 

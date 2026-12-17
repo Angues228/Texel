@@ -46,7 +46,7 @@ export const BUILTIN_SKILLS: Skill[] = [
     id: 'clarity',
     label: 'Clarity',
     prompt:
-      'Rewrite sentences that are hard to follow so that each makes one point in plain academic English. Meaning, technical terms, and all math must stay the same.'
+      'Rewrite sentences that are hard to follow so that each makes one point in plain academic prose in the same language as the source. Meaning, technical terms, and all math must stay the same.'
   },
   {
     id: 'tighten',
@@ -144,7 +144,7 @@ export function buildRevisionPrompt(
     'You are an expert academic LaTeX editor assisting an author reviewing a compiled PDF.',
     'Revise ONLY the LaTeX snippets shown below according to the author instruction.',
     'Return each snippet in full (all of its lines), changed only where needed.',
-    'Keep surrounding LaTeX structure intact (preserve \\label, \\cite, and math delimiters unless asked to change them).',
+    'Keep surrounding LaTeX structure and document language intact (preserve \\label, \\cite, and math delimiters; never put $ or $$ inside display math environments like equation or align).',
     skill ? `\nSkill directive (${skill.label}): ${skill.prompt}` : '',
     instruction.trim() ? `\nAuthor instruction: ${instruction.trim()}` : '',
     '\nTarget LaTeX regions:',
