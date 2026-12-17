@@ -1,6 +1,8 @@
 # Changelog
 
-## [Unreleased]
+## 0.1.5 - 2026-12-17
+- **Cross-page box & text selection**: Dragging a box or selecting text now works smoothly across page breaks (up or down), without getting clipped at page borders or pulled off-target by running headers.
+- **Natural text selection**: Fixed Text mode selecting upward from the bottom of the page when dragging from or across empty whitespace.
 - **Auto-fix AI syntax slips**: When an AI revision fails to compile (for example, putting `$` inside `\begin{equation}`), Texel now feeds the exact TeX error back to the model once to fix it automatically before showing an error.
 - **Better TeX error context & Chinese clarity**: Compile errors now include the offending `l.<line>` source line even across multi-line TeX diagnostics, and the **Clarity** skill keeps your document's language instead of forcing English.
 
