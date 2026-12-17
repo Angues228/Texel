@@ -208,6 +208,7 @@ footer {
 }
 
 .pdf-column {
+  position: relative;
   display: flex;
   flex: none;
   flex-direction: column;
@@ -471,9 +472,9 @@ input[type='text']:focus {
   text-align: initial;
   transform-origin: 0 0;
   -webkit-text-size-adjust: none;
-  /* Override .page-wrapper's user-select: none so printed text can be highlighted. */
-  -webkit-user-select: text;
-  user-select: text;
+  /* Keep empty page background unselectable so Chromium never snaps selection to the last <br>. */
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 .textLayer span,
@@ -483,6 +484,8 @@ input[type='text']:focus {
   white-space: pre;
   cursor: text;
   transform-origin: 0% 0%;
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 .textLayer span.markedContent {

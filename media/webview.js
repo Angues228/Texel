@@ -206,11 +206,13 @@
     const scale = Number(overlay.parentElement.dataset.scale);
     overlay.querySelectorAll('.box-rect').forEach((n) => n.remove());
     state.annotations.forEach((ann, index) => {
-      if (ann.box.page !== pageNum) {
+      const isText = Boolean(ann.box.text);
+      const rects = (ann.box.rects?.length ? ann.box.rects : [ann.box]).filter(
+        (r) => (r.page ?? ann.box.page) === pageNum
+      );
+      if (rects.length === 0) {
         return;
       }
-      const isText = Boolean(ann.box.rects && ann.box.rects.length);
-      const rects = isText ? ann.box.rects : [ann.box];
       rects.forEach((r, i) => {
         const el = document.createElement('div');
         el.className = `box-rect color-${ann.box.color}${isText ? ' text-mark' : ''}`;
@@ -227,7 +229,7 @@
           ev.stopPropagation();
           send({
             type: 'jumpToSource',
-            page: ann.box.page,
+            page: r.page ?? ann.box.page,
             x: r.x + r.width * 0.5,
             y: r.y + r.height * 0.5
           });
@@ -248,39 +250,31 @@
     send({ type: 'resolveAnnotation', box });
   }
 
-  function attachPageHandlers(wrapper, overlay, pageNum, scale) {
-    wrapper.addEventListener('dblclick', (ev) => {
-      if (ev.target instanceof Element && ev.target.closest('.box-rect')) {
-        return;
-      }
-      const rect = wrapper.getBoundingClientRect();
-      send({
-        type: 'jumpToSource',
-        page: pageNum,
-        x: (ev.clientX - rect.left) / scale,
-        y: (ev.clientY - rect.top) / scale
-      });
-    });
+  // Box tool: allow dragging a single box within one page or across consecutive pages.
+  els.pdfColumns.addEventListener('mousedown', (ev) => {
+    if (ev.button !== 0 || state.tool !== 'box') {
+      return;
+    }
+    const target = ev.target instanceof Element ? ev.target : null;
+    if (!target || target.closest('.box-rect, .column-label')) {
+      return;
+    }
+    const col = target.closest('.pdf-column[data-interactive="1"]');
+    if (!col) {
+      return;
+    }
 
-    let dragStart = null;
+    const initRect = col.getBoundingClientRect();
+    const dragStart = { x: ev.clientX - initRect.left, y: ev.clientY - initRect.top };
+    let lastClientX = ev.clientX;
+    let lastClientY = ev.clientY;
     let draftEl = null;
+    let scrollRaf = 0;
 
-    overlay.addEventListener('mousedown', (ev) => {
-      if (ev.button !== 0 || ev.target !== overlay || state.tool !== 'box') {
-        return;
-      }
-      const rect = overlay.getBoundingClientRect();
-      dragStart = { x: ev.clientX - rect.left, y: ev.clientY - rect.top };
-      window.addEventListener('mouseup', finishDrag, { once: true });
-    });
-
-    overlay.addEventListener('mousemove', (ev) => {
-      if (!dragStart) {
-        return;
-      }
-      const rect = overlay.getBoundingClientRect();
-      const curX = Math.max(0, Math.min(rect.width, ev.clientX - rect.left));
-      const curY = Math.max(0, Math.min(rect.height, ev.clientY - rect.top));
+    function updateDraft() {
+      const colRect = col.getBoundingClientRect();
+      const curX = Math.max(0, Math.min(colRect.width, lastClientX - colRect.left));
+      const curY = Math.max(0, Math.min(colRect.height, lastClientY - colRect.top));
       if (!draftEl) {
         if (Math.abs(curX - dragStart.x) < 4 && Math.abs(curY - dragStart.y) < 4) {
           return;
@@ -289,45 +283,216 @@
         draftEl = document.createElement('div');
         draftEl.className = `box-rect color-${state.activeColor}`;
         draftEl.style.pointerEvents = 'none';
-        overlay.appendChild(draftEl);
+        draftEl.style.zIndex = '4';
+        col.appendChild(draftEl);
       }
       draftEl.style.left = `${Math.min(dragStart.x, curX)}px`;
       draftEl.style.top = `${Math.min(dragStart.y, curY)}px`;
       draftEl.style.width = `${Math.abs(curX - dragStart.x)}px`;
       draftEl.style.height = `${Math.abs(curY - dragStart.y)}px`;
-    });
+    }
 
-    function finishDrag() {
-      if (!dragStart) {
+    function tickScroll() {
+      scrollRaf = 0;
+      if (!draftEl || !col.isConnected) return;
+      const paneRect = els.pdfPane.getBoundingClientRect();
+      const delta = lastClientY < paneRect.top + 16 ? -12 : lastClientY > paneRect.bottom - 16 ? 12 : 0;
+      if (!delta) return;
+      const prev = els.pdfPane.scrollTop;
+      els.pdfPane.scrollTop += delta;
+      if (els.pdfPane.scrollTop !== prev) {
+        updateDraft();
+        scrollRaf = requestAnimationFrame(tickScroll);
+      }
+    }
+
+    function onMove(moveEv) {
+      if (!(moveEv.buttons & 1) || !col.isConnected) {
+        finishDrag();
         return;
       }
-      dragStart = null;
+      lastClientX = moveEv.clientX;
+      lastClientY = moveEv.clientY;
+      updateDraft();
+      if (draftEl && !scrollRaf) {
+        const paneRect = els.pdfPane.getBoundingClientRect();
+        if (lastClientY < paneRect.top + 16 || lastClientY > paneRect.bottom - 16) {
+          scrollRaf = requestAnimationFrame(tickScroll);
+        }
+      }
+    }
+
+    function finishDrag() {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', finishDrag);
+      window.removeEventListener('blur', finishDrag);
+      if (scrollRaf) cancelAnimationFrame(scrollRaf);
       if (!draftEl) {
         return;
       }
-      const left = parseFloat(draftEl.style.left);
-      const top = parseFloat(draftEl.style.top);
-      const width = parseFloat(draftEl.style.width) || 0;
-      const height = parseFloat(draftEl.style.height) || 0;
+      const colRect = col.getBoundingClientRect();
+      const dragLeft = colRect.left + parseFloat(draftEl.style.left);
+      const dragTop = colRect.top + parseFloat(draftEl.style.top);
+      const dragWidth = parseFloat(draftEl.style.width) || 0;
+      const dragHeight = parseFloat(draftEl.style.height) || 0;
       draftEl.remove();
       draftEl = null;
-      if (width < 8 || height < 8) {
+      if (dragWidth < 8 || dragHeight < 8) {
         return;
       }
+      const dragRight = dragLeft + dragWidth;
+      const dragBottom = dragTop + dragHeight;
+      const parts = [];
+      for (const wrapper of col.querySelectorAll('.page-wrapper[data-interactive="1"]')) {
+        const wr = wrapper.getBoundingClientRect();
+        const scale = Number(wrapper.dataset.scale);
+        const ixL = Math.max(dragLeft, wr.left);
+        const ixT = Math.max(dragTop, wr.top);
+        const ixR = Math.min(dragRight, wr.right);
+        const ixB = Math.min(dragBottom, wr.bottom);
+        if (ixR - ixL >= 6 && ixB - ixT >= 6) {
+          parts.push({
+            page: Number(wrapper.dataset.page),
+            x: (ixL - wr.left) / scale,
+            y: (ixT - wr.top) / scale,
+            width: (ixR - ixL) / scale,
+            height: (ixB - ixT) / scale
+          });
+        }
+      }
+      if (parts.length === 0) {
+        return;
+      }
+      const first = parts[0];
       addAnnotation({
         id: newId(),
-        page: pageNum,
-        x: left / scale,
-        y: top / scale,
-        width: width / scale,
-        height: height / scale,
+        page: first.page,
+        x: first.x,
+        y: first.y,
+        width: first.width,
+        height: first.height,
+        ...(parts.length > 1 ? { rects: parts } : {}),
         color: state.activeColor,
         note: ''
       });
     }
+
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', finishDrag);
+    window.addEventListener('blur', finishDrag);
+  });
+
+  const isTextSpan = (el) =>
+    el instanceof Element && el.tagName === 'SPAN' && el.firstChild?.nodeType === Node.TEXT_NODE;
+
+  // Map a point in/near an interactive column to the nearest text caret across pages.
+  // ponytail: linear scan over the nearest rendered page's spans on whitespace drags.
+  function caretInColumn(col, x, y) {
+    const hit = document.caretRangeFromPoint?.(x, y);
+    if (hit && hit.startContainer.nodeType === Node.TEXT_NODE) {
+      const wr = hit.startContainer.parentElement?.closest('.page-wrapper[data-interactive="1"]');
+      if (wr && col.contains(wr)) {
+        return { node: hit.startContainer, offset: hit.startOffset };
+      }
+    }
+    let textLayer = null;
+    let bestLayerDist = Infinity;
+    for (const tl of col.querySelectorAll('.page-wrapper[data-interactive="1"] .textLayer')) {
+      const lr = tl.getBoundingClientRect();
+      const dist = y < lr.top ? lr.top - y : y > lr.bottom ? y - lr.bottom : 0;
+      if (dist < bestLayerDist) {
+        bestLayerDist = dist;
+        textLayer = tl;
+      }
+    }
+    if (!textLayer) return null;
+
+    let bestSpan = null;
+    let bestRect = null;
+    let bestScore = Infinity;
+    for (const span of textLayer.querySelectorAll('span')) {
+      if (span.firstChild?.nodeType !== Node.TEXT_NODE) continue;
+      const r = span.getBoundingClientRect();
+      if (!r.width || !r.height) continue;
+      const dy = y < r.top ? r.top - y : y > r.bottom ? y - r.bottom : 0;
+      const dx = x < r.left ? r.left - x : x > r.right ? x - r.right : 0;
+      const score = dy * 40 + dx;
+      if (score < bestScore) {
+        bestScore = score;
+        bestSpan = span;
+        bestRect = r;
+      }
+    }
+    if (!bestSpan) return null;
+    const textNode = bestSpan.firstChild;
+    if (x <= bestRect.left) return { node: textNode, offset: 0 };
+    if (x >= bestRect.right) return { node: textNode, offset: textNode.length };
+    const clamped = document.caretRangeFromPoint?.(x, (bestRect.top + bestRect.bottom) / 2);
+    if (clamped && clamped.startContainer === textNode) {
+      return { node: textNode, offset: clamped.startOffset };
+    }
+    return { node: textNode, offset: x < (bestRect.left + bestRect.right) / 2 ? 0 : textNode.length };
   }
 
-  // Text tool: after a selection inside one page's text layer, offer "+ Mark selection".
+  // Keep text-tool drags anchored where the pointer starts and ends, including across pages and whitespace.
+  document.addEventListener('mousedown', (ev) => {
+    if (state.tool !== 'text' || ev.button !== 0 || ev.detail !== 1) {
+      return;
+    }
+    const target = ev.target instanceof Element ? ev.target : null;
+    const col = target?.closest('.pdf-column[data-interactive="1"]');
+    if (!col || target.closest('.box-rect, .column-label')) {
+      return;
+    }
+
+    const startedInSpace = !isTextSpan(target);
+    const anchor = startedInSpace ? caretInColumn(col, ev.clientX, ev.clientY) : null;
+    const startX = ev.clientX;
+    const startY = ev.clientY;
+    let dragged = false;
+    if (startedInSpace) {
+      window.getSelection()?.removeAllRanges();
+    }
+
+    function onMove(moveEv) {
+      if (!(moveEv.buttons & 1) || !col.isConnected) {
+        stop();
+        return;
+      }
+      if (startedInSpace) {
+        if (!anchor) return;
+        if (!dragged && Math.hypot(moveEv.clientX - startX, moveEv.clientY - startY) < 3) return;
+        dragged = true;
+        const focus = caretInColumn(col, moveEv.clientX, moveEv.clientY);
+        if (focus) {
+          window.getSelection()?.setBaseAndExtent(anchor.node, anchor.offset, focus.node, focus.offset);
+        }
+        return;
+      }
+      if (isTextSpan(moveEv.target)) {
+        const overCol = moveEv.target.closest('.pdf-column[data-interactive="1"]');
+        if (overCol === col) return;
+      }
+      const sel = window.getSelection();
+      if (!sel || sel.rangeCount === 0 || !col.contains(sel.anchorNode)) return;
+      const focus = caretInColumn(col, moveEv.clientX, moveEv.clientY);
+      if (focus) {
+        sel.extend(focus.node, focus.offset);
+      }
+    }
+
+    function stop() {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', stop);
+      window.removeEventListener('blur', stop);
+    }
+
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', stop);
+    window.addEventListener('blur', stop);
+  });
+
+  // Text tool: after a selection inside one or more interactive pages, offer "+ Mark selection".
   document.addEventListener('mouseup', (ev) => {
     if (state.tool !== 'text' || ev.target === els.markBtn) {
       return;
@@ -337,40 +502,89 @@
       const text = sel ? sel.toString().replace(/\s+/g, ' ').trim() : '';
       const anchor = sel && sel.anchorNode;
       const anchorEl = anchor instanceof Element ? anchor : anchor && anchor.parentElement;
-      const wrapper = anchorEl ? anchorEl.closest('.page-wrapper[data-interactive="1"]') : null;
-      if (!text || text.length < 2 || !wrapper || !sel || sel.rangeCount === 0) {
+      const col = anchorEl ? anchorEl.closest('.pdf-column[data-interactive="1"]') : null;
+      if (!text || text.length < 2 || !col || !sel || sel.rangeCount === 0) {
         state.pendingSelection = null;
         els.markBtn.style.display = 'none';
         return;
       }
-      const base = wrapper.getBoundingClientRect();
-      const scale = Number(wrapper.dataset.scale);
-      const rects = [...sel.getRangeAt(0).getClientRects()]
-        .filter((r) => r.width > 1 && r.height > 1 && r.top >= base.top - 1 && r.bottom <= base.bottom + 1)
-        .map((r) => ({
-          x: (r.left - base.left) / scale,
-          y: (r.top - base.top) / scale,
-          width: r.width / scale,
-          height: r.height / scale
-        }));
+
+      const range = sel.getRangeAt(0);
+      const rects = [];
+      const pageCache = new Map();
+      let tailClientRect = null;
+
+      function collectTextNodeRects(tn) {
+        const tl = tn.parentElement?.closest('.textLayer');
+        const wr = tl?.closest('.page-wrapper[data-interactive="1"]');
+        if (!wr || !col.contains(wr)) return;
+        const start = tn === range.startContainer ? range.startOffset : 0;
+        const end = tn === range.endContainer ? range.endOffset : tn.length;
+        if (end <= start) return;
+        try {
+          if (range.comparePoint(tn, 0) === 1 || range.comparePoint(tn, tn.length) === -1) return;
+        } catch {
+          return;
+        }
+        const sub = document.createRange();
+        sub.setStart(tn, start);
+        sub.setEnd(tn, end);
+        let info = pageCache.get(wr);
+        if (!info) {
+          info = { page: Number(wr.dataset.page), base: wr.getBoundingClientRect(), scale: Number(wr.dataset.scale) };
+          pageCache.set(wr, info);
+        }
+        for (const r of sub.getClientRects()) {
+          if (r.width > 1 && r.height > 1) {
+            tailClientRect = r;
+            rects.push({
+              page: info.page,
+              x: (r.left - info.base.left) / info.scale,
+              y: (r.top - info.base.top) / info.scale,
+              width: r.width / info.scale,
+              height: r.height / info.scale
+            });
+          }
+        }
+      }
+
+      if (range.commonAncestorContainer.nodeType === Node.TEXT_NODE) {
+        collectTextNodeRects(range.commonAncestorContainer);
+      } else {
+        const walker = document.createTreeWalker(range.commonAncestorContainer, NodeFilter.SHOW_TEXT);
+        for (let tn = walker.nextNode(); tn; tn = walker.nextNode()) {
+          if (range.intersectsNode(tn)) collectTextNodeRects(tn);
+        }
+      }
+
       if (rects.length === 0) {
+        state.pendingSelection = null;
+        els.markBtn.style.display = 'none';
         return;
       }
-      state.pendingSelection = { page: Number(wrapper.dataset.page), rects: mergeLineRects(rects), text };
-      const last = sel.getRangeAt(0).getBoundingClientRect();
-      els.markBtn.style.left = `${Math.max(8, Math.min(window.innerWidth - 150, last.right + 6))}px`;
-      els.markBtn.style.top = `${Math.min(window.innerHeight - 36, Math.max(8, last.bottom + 6))}px`;
+      const merged = mergeLineRects(rects);
+      state.pendingSelection = { page: merged[0].page, rects: merged, text };
+      const anchorRect =
+        tailClientRect && tailClientRect.bottom >= 0 && tailClientRect.top <= window.innerHeight
+          ? tailClientRect
+          : range.getBoundingClientRect();
+      els.markBtn.style.left = `${Math.max(8, Math.min(window.innerWidth - 150, anchorRect.right + 6))}px`;
+      els.markBtn.style.top = `${Math.min(window.innerHeight - 36, Math.max(8, anchorRect.bottom + 6))}px`;
       els.markBtn.style.display = 'block';
     }, 0);
   });
 
-  // The text layer yields one rect per span; join those on the same printed line.
+  // The text layer yields one rect per span; join those on the same printed line within the same page.
   function mergeLineRects(rects) {
     const lines = [];
     rects
-      .sort((a, b) => a.y - b.y || a.x - b.x)
+      .sort((a, b) => (a.page ?? 0) - (b.page ?? 0) || a.y - b.y || a.x - b.x)
       .forEach((r) => {
-        const line = lines.find((l) => Math.abs(l.y + l.height / 2 - (r.y + r.height / 2)) < Math.min(l.height, r.height) / 2);
+        const line = lines.find(
+          (l) =>
+            (l.page ?? 0) === (r.page ?? 0) &&
+            Math.abs(l.y + l.height / 2 - (r.y + r.height / 2)) < Math.min(l.height, r.height) / 2
+        );
         if (!line) {
           lines.push({ ...r });
           return;
@@ -392,8 +606,9 @@
     if (!pending) {
       return;
     }
-    const xs = pending.rects.map((r) => r.x);
-    const ys = pending.rects.map((r) => r.y);
+    const firstPageRects = pending.rects.filter((r) => (r.page ?? pending.page) === pending.page);
+    const xs = firstPageRects.map((r) => r.x);
+    const ys = firstPageRects.map((r) => r.y);
     const x = Math.min(...xs);
     const y = Math.min(...ys);
     addAnnotation({
@@ -401,8 +616,8 @@
       page: pending.page,
       x,
       y,
-      width: Math.max(...pending.rects.map((r) => r.x + r.width)) - x,
-      height: Math.max(...pending.rects.map((r) => r.y + r.height)) - y,
+      width: Math.max(...firstPageRects.map((r) => r.x + r.width)) - x,
+      height: Math.max(...firstPageRects.map((r) => r.y + r.height)) - y,
       rects: pending.rects,
       text: pending.text,
       color: state.activeColor,
@@ -414,6 +629,7 @@
   async function renderPdfColumn(base64, colKind, interactive, width, seq) {
     const col = document.createElement('div');
     col.className = 'pdf-column';
+    col.dataset.interactive = interactive ? '1' : '0';
     if (colKind) {
       const lbl = document.createElement('div');
       lbl.className = 'column-label';
@@ -480,7 +696,18 @@
     overlay.dataset.page = wrapper.dataset.page;
     wrapper.append(textLayer, overlay);
     renderPageBoxes(overlay, page.pageNumber);
-    attachPageHandlers(wrapper, overlay, page.pageNumber, scale);
+    wrapper.addEventListener('dblclick', (ev) => {
+      if (ev.target instanceof Element && ev.target.closest('.box-rect')) {
+        return;
+      }
+      const rect = wrapper.getBoundingClientRect();
+      send({
+        type: 'jumpToSource',
+        page: page.pageNumber,
+        x: (ev.clientX - rect.left) / scale,
+        y: (ev.clientY - rect.top) / scale
+      });
+    });
 
     const textContentSource = await page.getTextContent();
     if (wrapper.isConnected) {
@@ -553,6 +780,13 @@
     }
   }
 
+  function pageLabel(box) {
+    const pages = box.rects?.map((r) => r.page ?? box.page) ?? [box.page];
+    const min = Math.min(...pages);
+    const max = Math.max(...pages);
+    return min === max ? `p.${min}` : `p.${min}-${max}`;
+  }
+
   function renderAnnotations() {
     els.markCount.textContent = state.annotations.length || '';
     els.btnClearBoxes.hidden = !state.annotations.length;
@@ -575,7 +809,7 @@
       header.innerHTML = `
         <span class="tag">
           <span class="tag-swatch color-${ann.box.color}"></span>
-          #${index + 1} · p.${ann.box.page} · ${escapeHtml(locLabel)}
+          #${index + 1} · ${pageLabel(ann.box)} · ${escapeHtml(locLabel)}
         </span>
         <button type="button">${escapeHtml(t('removeBtn'))}</button>
       `;

@@ -7,6 +7,7 @@ import { getEnvWithTexPath } from './compiler';
 const execFileAsync = promisify(execFile);
 
 export interface PdfRect {
+  page?: number;
   x: number;
   y: number;
   width: number;
@@ -271,22 +272,36 @@ export function isEnvBalanced(lines: string[], start: number, end: number): bool
   return depth === 0;
 }
 
+interface SynctexQueryPoint {
+  page: number;
+  x: number;
+  y: number;
+}
+
 async function resolveTextSelection(
   pdfPath: string,
   box: PdfBox,
   rects: PdfRect[],
   texBinPath?: string
 ): Promise<SourceLocation> {
-  // Start of the first printed line, end of the last, and the middle line.
   const first = rects[0];
   const last = rects[rects.length - 1];
   const mid = rects[Math.floor(rects.length / 2)];
-  const points: Array<[number, number]> = [
-    [first.x + 1, first.y + first.height / 2],
-    [mid.x + mid.width / 2, mid.y + mid.height / 2],
-    [last.x + Math.max(1, last.width - 1), last.y + last.height / 2]
-  ];
-  const { file, minLine, maxLine } = await queryMostLikelyLines(pdfPath, box.page, points, texBinPath);
+  const firstPage = first.page ?? box.page;
+  const lastPage = last.page ?? box.page;
+  // Across a page break, skip the middle rect so running headers/footers do not skew maxLine.
+  const points: SynctexQueryPoint[] =
+    firstPage === lastPage
+      ? [
+          { page: firstPage, x: first.x + 1, y: first.y + first.height / 2 },
+          { page: mid.page ?? box.page, x: mid.x + mid.width / 2, y: mid.y + mid.height / 2 },
+          { page: lastPage, x: last.x + Math.max(1, last.width - 1), y: last.y + last.height / 2 }
+        ]
+      : [
+          { page: firstPage, x: first.x + 1, y: first.y + first.height / 2 },
+          { page: lastPage, x: last.x + Math.max(1, last.width - 1), y: last.y + last.height / 2 }
+        ];
+  const { file, minLine, maxLine } = await queryMostLikelyLines(pdfPath, points, texBinPath);
   const lines = fs.readFileSync(file, 'utf8').split(/\r?\n/);
   let { startLine, endLine } = settleByText(lines, minLine, maxLine, box.text || '');
   if (!isEnvBalanced(lines, startLine, endLine)) {
@@ -297,21 +312,21 @@ async function resolveTextSelection(
 
 async function queryMostLikelyLines(
   pdfPath: string,
-  page: number,
-  points: Array<[number, number]>,
+  points: SynctexQueryPoint[],
   texBinPath?: string
 ): Promise<{ file: string; minLine: number; maxLine: number }> {
   const results = await Promise.all(
-    points.map(([px, py]) =>
-      querySynctexPoint(pdfPath, page, px, py, texBinPath).catch(() => [] as SynctexHit[])
+    points.map((pt) =>
+      querySynctexPoint(pdfPath, pt.page, pt.x, pt.y, texBinPath).catch(() => [] as SynctexHit[])
     )
   );
   const hits = results
     .flat()
     .filter((hit) => hit.file.endsWith('.tex') && fs.existsSync(hit.file));
   if (hits.length === 0) {
+    const pages = [...new Set(points.map((p) => p.page))].join(', ');
     throw new Error(
-      `SyncTeX could not map page ${page} to a .tex file. Ensure the PDF was compiled with -synctex=1.`
+      `SyncTeX could not map page ${pages} to a .tex file. Ensure the PDF was compiled with -synctex=1.`
     );
   }
   const counts = new Map<string, number>();
@@ -321,6 +336,15 @@ async function queryMostLikelyLines(
   const file = [...counts.entries()].sort((a, b) => b[1] - a[1])[0][0];
   const fileLines = hits.filter((h) => h.file === file).map((h) => h.line);
   return { file, minLine: Math.min(...fileLines), maxLine: Math.max(...fileLines) };
+}
+
+function rowSamplePoints(page: number, r: PdfRect, y: number): SynctexQueryPoint[] {
+  const w = Math.max(0, r.width);
+  return [
+    { page, x: r.x + Math.min(4, w * 0.2), y },
+    { page, x: r.x + w * 0.5, y },
+    { page, x: r.x + Math.max(0, w - Math.min(4, w * 0.2)), y }
+  ];
 }
 
 export async function resolveBoxToSource(
@@ -335,23 +359,51 @@ export async function resolveBoxToSource(
     return resolveTextSelection(pdfPath, box, box.rects, texBinPath);
   }
 
+  const rects = box.rects && box.rects.length > 0 ? box.rects : [box];
   const w = Math.max(0, box.width);
   const h = Math.max(0, box.height);
-  const isPoint = w <= 4 && h <= 4;
-  const points: Array<[number, number]> =
-    isPoint
-      ? [[box.x, box.y]]
-      : [
-          [box.x + Math.min(4, w * 0.2), box.y + Math.min(4, h * 0.2)],
-          [box.x + w * 0.5, box.y + Math.min(4, h * 0.2)],
-          [box.x + w * 0.5, box.y + h * 0.5],
-          [box.x + w * 0.5, box.y + Math.max(0, h - Math.min(4, h * 0.2))],
-          [box.x + Math.max(0, w - Math.min(4, w * 0.2)), box.y + Math.max(0, h - Math.min(4, h * 0.2))]
-        ];
+  const isPoint = rects.length === 1 && w <= 4 && h <= 4;
+  let points: SynctexQueryPoint[];
+  if (isPoint) {
+    points = [{ page: box.page, x: box.x, y: box.y }];
+  } else if (rects.length === 1) {
+    const r = rects[0];
+    const p = r.page ?? box.page;
+    const rh = Math.max(0, r.height);
+    const rw = Math.max(0, r.width);
+    const topY = r.y + Math.min(4, rh * 0.2);
+    const botY = r.y + Math.max(0, rh - Math.min(4, rh * 0.2));
+    points = [
+      { page: p, x: r.x + Math.min(4, rw * 0.2), y: topY },
+      { page: p, x: r.x + rw * 0.5, y: topY },
+      { page: p, x: r.x + rw * 0.5, y: r.y + rh * 0.5 },
+      { page: p, x: r.x + rw * 0.5, y: botY },
+      { page: p, x: r.x + Math.max(0, rw - Math.min(4, rw * 0.2)), y: botY }
+    ];
+  } else {
+    // Multi-page box: sample the first slice's top/middle and the last slice's bottom,
+    // avoiding top-of-page running headers that TeX maps to the page shipout line.
+    const first = rects[0];
+    const last = rects[rects.length - 1];
+    const firstH = Math.max(0, first.height);
+    const lastH = Math.max(0, last.height);
+    points = [
+      ...rowSamplePoints(first.page ?? box.page, first, first.y + Math.min(4, firstH * 0.2)),
+      { page: first.page ?? box.page, x: first.x + Math.max(0, first.width) * 0.5, y: first.y + firstH * 0.5 },
+      ...rowSamplePoints(last.page ?? box.page, last, last.y + Math.max(0, lastH - Math.min(4, lastH * 0.2)))
+    ];
+    if (rects.length > 2) {
+      const mid = rects[Math.floor(rects.length / 2)];
+      points.push({
+        page: mid.page ?? box.page,
+        x: mid.x + Math.max(0, mid.width) * 0.5,
+        y: mid.y + Math.max(0, mid.height) * 0.5
+      });
+    }
+  }
 
   const { file: targetFile, minLine, maxLine } = await queryMostLikelyLines(
     pdfPath,
-    box.page,
     points,
     texBinPath
   );
